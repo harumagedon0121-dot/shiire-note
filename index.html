@@ -10,8 +10,8 @@
 <meta name="theme-color" content="#0f766e">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <style>
 #map{height:65vh;border-radius:10px;border:1px solid var(--line);z-index:0;margin-bottom:8px}
 .pin{width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
@@ -62,6 +62,7 @@ button.primary,.btn.primary{background:var(--acc);color:var(--accfg);border-colo
 button.danger{color:var(--bad)}
 button.sm{padding:2px 8px;font-size:13px}
 input,select,textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+input,select,textarea{font-size:16px} /* 16px未満だと iPhone で入力欄に触れたとき画面が勝手に拡大される */
 textarea{min-height:70px}
 label{display:block;font-size:12.5px;color:var(--sub);margin-top:8px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
@@ -97,11 +98,16 @@ let db=load(), view={tab:ui.tab||'dash'}, flt={q:'',store:'',status:'',area:'',s
 function saveUI(){try{localStorage.setItem(UIK,JSON.stringify({tab:view.tab,mp:mapPos?{c:[mapPos.c.lat??mapPos.c[0],mapPos.c.lng??mapPos.c[1]],z:mapPos.z}:null}))}catch(e){}}
 /* 通知と「元に戻す」 */
 let undoSnap=null,toastT=0;
-function toast(msg,undo){const t=$('#toast');t.innerHTML=esc(msg)+(undo?'<button onclick="doUndo()">元に戻す</button>':'');t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>{t.style.display='none';undoSnap=null},undo?9000:3500)}
+function toast(msg,undo){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast'}
+  // 入力画面(ダイアログ)を開いている間は、その上に出す(下に出すと暗い幕に隠れて読めない)
+  const d=$('#dlg'),host=d.open?d:document.body;if(t.parentNode!==host)host.appendChild(t);
+  t.innerHTML=esc(msg)+(undo?'<button onclick="doUndo()">元に戻す</button>':'');t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>{t.style.display='none';undoSnap=null},undo?9000:3500)}
 function snap(){undoSnap=JSON.stringify(db)}
-function doUndo(){if(!undoSnap)return;db=Object.assign(blank(),JSON.parse(undoSnap));undoSnap=null;save();$('#toast').style.display='none';render()}
+function doUndo(){if(!undoSnap)return;db=Object.assign(blank(),JSON.parse(undoSnap));undoSnap=null;save();const t=$('#toast');if(t)t.style.display='none';render()}
+// 入力画面を閉じるときは、通知を画面本体に戻す(一緒に消えないように)
+{const d=$('#dlg'),home=()=>{const t=$('#toast');if(t&&t.parentNode===d)document.body.appendChild(t)},c=d.close.bind(d);d.close=v=>{home();c(v)};d.addEventListener('close',home)}
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.stores)return Object.assign(blank(),d)}catch(e){}return blank()}
-function save(){localStorage.setItem(KEY,JSON.stringify(db))}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('⚠ 保存できませんでした。端末の保存容量が足りない可能性があります。設定タブからバックアップを取ってください。')}}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -150,6 +156,7 @@ function form(title,fields,val,onSave,onDel){
   const inp=f=>{
     const v=val[f.name]??f.def??'',a=`name="${f.name}" ${f.req?'required':''} ${f.ph?`placeholder="${esc(f.ph)}"`:''}`;
     if(f.type==='textarea')return`<textarea ${a}>${esc(v)}</textarea>`;
+    if(f.type==='checks')return`<div class="row" style="gap:4px 12px;max-height:150px;overflow:auto">${f.opts.map(([k,l])=>`<label style="margin:0;display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" style="width:auto" name="${f.name}" value="${esc(k)}" ${(Array.isArray(v)?v:[]).includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div>`;
     if(f.type==='select')return`<select ${a}>${f.opts.map(([k,l])=>`<option value="${esc(k)}" ${k==v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
     return`<input type="${f.type||'text'}" ${f.type==='number'?'step="any" inputmode="decimal"':''} ${a} value="${esc(v)}">`;
   };
@@ -159,7 +166,7 @@ function form(title,fields,val,onSave,onDel){
   if(onDel)d.querySelector('#fd').onclick=()=>{snap();onDel();save();d.close();render();toast('削除しました',1)};
   d.querySelector('form').onsubmit=e=>{
     e.preventDefault();const o={};
-    fields.forEach(f=>{const v=e.target.elements[f.name].value.trim();o[f.name]=f.type==='number'?(v===''?'':+v):v});
+    fields.forEach(f=>{if(f.type==='checks'){o[f.name]=[...e.target.querySelectorAll(`input[name="${f.name}"]:checked`)].map(x=>x.value);return}const v=e.target.elements[f.name].value.trim();o[f.name]=f.type==='number'?(v===''?'':+v):v});
     onSave(o);save();d.close();render();
   };
   d.showModal();
@@ -400,7 +407,7 @@ const rName=()=>'ルート '+today().slice(5).replace('-','/');
 const mapCenter=()=>{const c=mapPos&&mapPos.c;if(c)return Array.isArray(c)?{lat:c[0],lng:c[1]}:{lat:c.lat,lng:c.lng};const s=db.stores.find(hasPos);return s?{lat:s.lat,lng:s.lng}:{lat:35.681,lng:139.767}};
 function newRouteGo(k){
   if(k==='blank'){editRoute();return}
-  if(k==='map'){const n={id:uid(),name:rName(),start:'',memo:'',storeIds:[]};db.routes.push(n);save();mflt.route=n.id;go('map');toast('地図のピンをタップして「ルートに追加」を押してください');return}
+  if(k==='map'){let n=db.routes.find(x=>!x.storeIds.length&&x.name===rName());if(!n){n={id:uid(),name:rName(),start:'',memo:'',storeIds:[]};db.routes.push(n)}save();mflt.route=n.id;go('map');toast('地図のピンをタップして「ルートに追加」を押してください');return}
   if(k==='auto'){
     if(typeof L==='undefined'){toast('地図の部品を読み込めていません。通信状況を確認してください。');return}
     form('おまかせで自動作成',[
@@ -408,8 +415,9 @@ function newRouteGo(k){
       {name:'stext',label:'出発店舗・出発地(店名や住所。空欄なら現在地)',wide:1,ph:'例: ブックオフ 館山 / 茨城県つくば市松代'},
       {name:'radius',label:'探す範囲(半径km)',type:'select',def:'10',opts:[['5','5km'],['10','10km'],['20','20km'],['30','30km']]},
       {name:'n',label:'回る店数(最大10)',type:'number',def:6,req:1},
-      {name:'pool',label:'対象',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]}
-    ],{},o=>{if(!(o.stext||'').trim())o.start='here';buildRoute(o,null,mapCenter())});return}
+      {name:'pool',label:'対象',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]},
+      brandField()
+    ],{brands:db.settings.rb||[]},o=>{if(!(o.stext||'').trim())o.start='here';buildRoute(o,null,mapCenter())});return}
   if(k==='due'){
     const c=candidates().filter(x=>hasPos(x.s)&&!x.s.apparel);if(!c.length){toast('再訪の時期が来た店がありません');return}
     form('しばらく行っていない店で作る',[{name:'name',label:'ルート名',req:1,wide:1,def:'再訪'+rName()},{name:'n',label:`店数(候補 ${c.length}店・最大10)`,type:'number',def:Math.min(6,c.length),req:1}],{},o=>{
@@ -425,8 +433,8 @@ function routePick(){
   if(!ss.length){toast('登録済みの店がありません。地図から店を登録するか、「おまかせ」をお使いください');return}
   const d=$('#dlg');
   d.innerHTML=`<form><h2>登録済みの店から選ぶ</h2><label>ルート名</label><input name="name" required value="${esc(rName())}">
-    <input type="search" placeholder="店名・地域で絞り込み" style="margin-top:8px" oninput="const q=this.value.trim().toLowerCase();this.form.querySelectorAll('[data-t]').forEach(e=>e.style.display=!q||e.dataset.t.includes(q)?'':'none')">
-    <div style="max-height:45vh;overflow:auto;margin-top:8px">${ss.map(s=>{const st=storeStats(s.id),rk=rankOf(st);return`<label data-t="${esc((s.name+' '+(s.address||'')+' '+s.type).toLowerCase())}" style="display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line);margin:0"><input type="checkbox" name="s" value="${s.id}" style="width:auto;flex:none"><span style="flex:1;min-width:0">${esc(s.name)}${rk.k?` <b style="color:${rk.t}">${rk.k}</b>`:''}<span class="sub"> ${esc(areaOf(s))}・${st.since==null?'未訪問':st.since+'日前'}${hasPos(s)?'':'・位置未設定'}</span></span></label>`}).join('')}</div>
+    <input type="search" placeholder="店名・地域で絞り込み" style="margin-top:8px" onkeydown="if(event.key==='Enter')event.preventDefault()" oninput="const q=this.value.trim().toLowerCase();this.form.querySelectorAll('[data-t]').forEach(e=>e.style.display=!q||e.dataset.t.includes(q)?'':'none')">
+    <div style="max-height:45vh;overflow:auto;margin-top:8px">${ss.map(s=>{const st=storeStats(s.id),rk=rankOf(st);return`<label data-t="${esc((s.name+' '+(s.address||'')+' '+s.type).toLowerCase())}" style="display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line);margin:0"><input type="checkbox" name="s" value="${s.id}" style="width:auto;flex:none"><span style="flex:1;min-width:0">${esc(s.name)}${rk.k?` <b style="color:${rk.c}">${rk.k}</b>`:''}<span class="sub"> ${esc(areaOf(s))}・${st.since==null?'未訪問':st.since+'日前'}${hasPos(s)?'':'・位置未設定'}</span></span></label>`}).join('')}</div>
     <div class="sub" style="margin-top:6px">最初にチェックした店が出発店舗(1番目)になり、残りは近い順に並びます。最大10店です。</div>
     <div class="row sp" style="margin-top:12px"><span id="pkn" class="sub"></span><div class="row"><button type="button" id="fc">キャンセル</button><button class="primary">ルートを作る</button></div></div></form>`;
   const order=[];
@@ -514,8 +522,10 @@ function candOk(c,hide,reg,pos){
   const chain=c.src==='ov'?!!c.brand:CHRX.test(c.name+' '+c.brand);
   if(mflt.brand?c.brand!==mflt.brand:(!chain&&!mflt.other))return false;
   if(!mflt.app&&isApp(c))return false;
-  return!hide.has(c.id)&&!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&!pos.some(s=>Math.abs(s.lat-c.lat)<5e-4&&Math.abs(s.lng-c.lng)<5e-4);
+  return!hide.has(c.id)&&!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&!pos.some(s=>Math.abs(s.lat-c.lat)<5e-4&&Math.abs(s.lng-c.lng)<5e-4&&sameChain(s,c));
 }
+// すぐ近くの登録済みの店と「同じ店」とみなすか。別チェーンの併設店(ハードオフとオフハウスなど)は別の店として残す
+function sameChain(s,c){const t=c.brand||c.name||'',u=s.name+' '+(s.type||''),x=BSTYLE.find(b=>b[0].test(t));return x?x[0].test(u):!c.brand||u.includes(c.brand)}
 // アパレル中心の店: 公式サイトの店舗タイプ(同梱データの種別)か、自分で付けた印
 const isApp=c=>c.kind==='アパレル中心'?!(db.appOff||[]).includes(c.id):(db.app||[]).includes(c.id);
 function appCand(id,on){const c=allCands().find(x=>x.id===id);if(!c)return;const off=c.kind==='アパレル中心';
@@ -565,7 +575,11 @@ function drawCands(){
   if(!BASE.length&&!(db.cands||[]).length){st.textContent='店舗データを読み込み中、または chains.tsv が見つかりません。';return}
   if(map.getZoom()<10){st.textContent='地図を拡大すると、未登録の店が表示されます。';return}
   const list=candsIn(map.getBounds().pad(0.05));
-  list.slice(0,500).forEach(c=>{const m=L.marker([c.lat,c.lng],{icon:(b=>L.divIcon({className:'',html:`<div class="cpin" style="background:${b.bg};color:${b.fg}">${esc(b.ab)}</div>`,iconSize:[32,21],iconAnchor:[16,10],popupAnchor:[0,-10]}))(bstyle(c.brand,c.src==='ov'?'':c.name))}).addTo(candLayer).bindPopup(()=>candPopup(c));if(c.id===pendOpen){pendOpen=null;pendM=m;const L0=candLayer;setTimeout(()=>{pendM=null;if(L0===candLayer&&L0.hasLayer(m))m.openPopup()},80)}});
+  // 同じ場所に重なる店(併設店など)は、ピンを右へずらして全部タップできるようにする
+  const used={},pk=(la,ln)=>la.toFixed(4)+','+ln.toFixed(4);
+  db.stores.forEach(s=>{if(hasPos(s)&&(!mflt.type||s.type===mflt.type))used[pk(s.lat,s.lng)]=1.2});
+  list.slice(0,500).forEach(c=>{const k=pk(c.lat,c.lng),sh=Math.round((used[k]||0)*34);used[k]=(used[k]||0)+1;
+    const m=L.marker([c.lat,c.lng],{icon:(b=>L.divIcon({className:'',html:`<div class="cpin" style="background:${b.bg};color:${b.fg}">${esc(b.ab)}</div>`,iconSize:[32,21],iconAnchor:[16-sh,10],popupAnchor:[sh,-10]}))(bstyle(c.brand,c.src==='ov'?'':c.name))}).addTo(candLayer).bindPopup(()=>candPopup(c));if(c.id===pendOpen){pendOpen=null;pendM=m;const L0=candLayer;setTimeout(()=>{pendM=null;if(L0===candLayer&&L0.hasLayer(m))m.openPopup()},80)}});
   st.textContent=`この範囲の未登録の店: ${list.length}件`+(list.length>500?'(多いため500件まで表示。拡大してください)':'');
 }
 async function findCands(){
@@ -595,6 +609,7 @@ function regCand(id){
 }
 function candToStore(c){
   const s={id:uid(),osm:c.id,name:c.name,type:c.brand||c.kind,rating:'',address:c.addr,hours:c.hours,saleDays:'',tags:c.kind==='リユース'?'':c.kind.replace(/・/g,', '),caution:'',lat:c.lat,lng:c.lng,notes:[]};
+  if(isApp(c)){s.apparel=true;if(s.tags==='アパレル中心')s.tags='古着'} // アパレル中心の印を引き継ぐ(自動ルートの対象外のまま)
   db.stores.push(s);return s;
 }
 /* ---------- ルート自動作成 ---------- */
@@ -609,9 +624,13 @@ function autoRoute(st){
     ...(st?[]:[{name:'start',label:'出発地',type:'select',opts:[['center','地図の中心'],['here','現在地']]}]),
     {name:'n',label:'回る店数(最大10)',type:'number',def:6,req:1},
     ...(st?[]:[{name:'stext',label:'出発店舗を文字で指定(店名や住所。入れると上の出発地より優先)',wide:1,ph:'例: ブックオフ 館山 / 千葉県館山市北条'}]),
-    {name:'pool',label:'対象(地図のチェーン絞り込みが反映されます)',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]}
-  ],{},o=>{buildRoute(o,b,{lat:c.lat,lng:c.lng},st)});
+    {name:'pool',label:'対象',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]},
+    brandField()
+  ],{brands:lastBrands()},o=>{buildRoute(o,b,{lat:c.lat,lng:c.lng},st)});
 }
+// 自動ルートで回るチェーンの絞り込み(前回の選択を覚えておく)
+const brandField=()=>({name:'brands',label:'回るチェーン(1つも選ばなければ全部)',type:'checks',wide:1,opts:BRANDS.map(([n,c])=>[n,`${n}`])});
+const lastBrands=()=>mflt.brand?[mflt.brand]:(db.settings.rb||[]);
 const startOfStore=sid=>{const s=store(sid);return s&&hasPos(s)?{lat:s.lat,lng:s.lng,name:s.name,s}:null};
 const startOfCand=cid=>{const c=allCands().find(x=>x.id===cid);return c?{lat:c.lat,lng:c.lng,name:c.name,c}:null};
 // 文字から出発点を決める: 店名に当たればその店(複数なら地図の中心に一番近い店)、当たらなければ地名・住所として探す
@@ -624,7 +643,11 @@ async function findStart(text,center){
   const t={address:text};return await geocode(t,true)?{lat:t.lat,lng:t.lng,name:text.trim()}:null;
 }
 async function buildRoute(o,b,origin,st){
+  // 入力画面が閉じ終わってから続ける(すぐ続けると、候補の画面が入力画面と一緒に閉じてしまう)
+  await new Promise(r=>setTimeout(r,0));
   let here=false;
+  const BS=new Set(o.brands||[]),bOk=(brand,name)=>!BS.size||BS.has(brand)||[...BS].some(x=>(name||'').includes(x));
+  db.settings.rb=[...BS];save();
   if(!st&&(o.stext||'').trim()){st=await findStart(o.stext,origin);if(!st){toast(`「${o.stext}」に当たる店や地名が見つかりませんでした。ルートは作成していません。`);return}}
   if(st){origin={lat:st.lat,lng:st.lng};if(b&&!b.contains([st.lat,st.lng])){const h=(b.getNorth()-b.getSouth())/2,w=(b.getEast()-b.getWest())/2;b=L.latLngBounds([st.lat-h,st.lng-w],[st.lat+h,st.lng+w])}}
   else if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){if(o.radius){toast('現在地を取得できませんでした。出発店舗か地名を文字で指定してください。ルートは作成していません。');return}toast('現在地を取得できなかったため、地図の中心を出発地にします。')}}
@@ -632,10 +655,10 @@ async function buildRoute(o,b,origin,st){
   if(o.radius){const rk=Math.min(50,Math.max(1,+o.radius||10)),dy=rk/111,dx=rk/(111*Math.cos(origin.lat*Math.PI/180));b=L.latLngBounds([origin.lat-dy,origin.lng-dx],[origin.lat+dy,origin.lng+dx])}
   const pool=[];
   // 登録済み: 期待度・成績が良く、しばらく行っていない店ほど優先。最近行った店は後回し
-  if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&!s.apparel&&b.contains([s.lat,s.lng])&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
+  if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&!s.apparel&&b.contains([s.lat,s.lng])&&(BS.size?bOk(s.type,s.name):(o.radius||!mflt.type||s.type===mflt.type))).forEach(s=>{
     const st=storeStats(s.id),due=st.since==null||st.since>=db.settings.revisit;
     pool.push({lat:s.lat,lng:s.lng,s,w:due?Math.max(.3,1+.25*((+s.rating||0)+2+(st.perVisit>0?2:st.perVisit<0?-2:0))):.3})});
-  if(o.pool!=='reg')candsIn(b).forEach(c=>pool.push({lat:c.lat,lng:c.lng,c,w:1}));
+  if(o.pool!=='reg'){const mb=mflt.brand;mflt.brand='';const cl=candsIn(b);mflt.brand=mb;cl.filter(c=>bOk(c.brand,c.name)).forEach(c=>pool.push({lat:c.lat,lng:c.lng,c,w:1}))}
   const n=Math.min(10,Math.max(1,Math.round(+o.n||6)));
   // 出発店舗は対象の絞り込みに関係なく必ず1番目に入れる
   const fix=st&&(st.s||st.c)?1:0;let first=null;
@@ -672,7 +695,7 @@ async function buildRoute(o,b,origin,st){
   d.querySelector('#fc').onclick=()=>d.close();d.showModal();
 }
 let routeOpts=[];
-function hideCand(id){(db.hide=db.hide||[]).push(id);save();render()}
+function hideCand(id){snap();(db.hide=db.hide||[]).push(id);save();render();toast('この店を地図から非表示にしました(設定タブでまとめて戻せます)',1)}
 function candPopup(c){
   const web=/^https?:\/\//.test(c.web)?c.web:'';
   return`<b>${esc(c.name)}</b> <span class="tag">未登録</span><br><span class="sub">${esc(c.kind)}${c.brand?'・'+esc(c.brand):''}</span>
@@ -685,7 +708,7 @@ function mapResults(){
   const q=(mflt.q||'').trim().toLowerCase();if(!q)return'';
   const ws=q.split(/\s+/),hit=o=>{const t=(o.name+' '+(o.addr||o.address||'')+' '+(o.brand||o.type||'')).toLowerCase();return ws.every(w=>t.includes(w))};
   const reg=new Set(db.stores.map(s=>s.osm).filter(Boolean));
-  const ss=db.stores.filter(s=>hasPos(s)&&hit(s)).slice(0,6),cs=allCands().filter(c=>!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&hit(c));
+  const ss=db.stores.filter(s=>hasPos(s)&&hit(s)).slice(0,6),cs=allCands().filter(c=>!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&!(db.hide||[]).includes(c.id)&&hit(c));
   return`<div class="card" style="max-height:300px;overflow:auto">
     ${ss.map(s=>`<div class="res" onclick="mapGo(${s.lat},${s.lng},'${s.id}')"><b>${esc(s.name)}</b> <span class="tag">登録済み</span><div class="sub">${esc(s.address)}</div></div>`).join('')}
     ${cs.slice(0,12).map(c=>`<div class="res" onclick="mapGo(${c.lat},${c.lng},'${c.id}',${c.brand?0:1})"><b>${esc(c.name)}</b><div class="sub">${esc(c.addr)}</div></div>`).join('')}
@@ -694,7 +717,8 @@ function mapResults(){
     <div class="res" onclick="placeGo()">📍 「${esc(mflt.q)}」という地名・住所へ地図を移動</div>
     <div style="margin-top:8px"><button class="sm" onclick="mflt.q='';render()">閉じる</button></div></div>`;
 }
-function mapGo(lat,lng,id,other){mapPos={c:[lat,lng],z:16};pendOpen=id;mflt.q='';mflt.brand='';mflt.type='';mflt.cand=true;if(other)mflt.other=true;render()}
+function mapGo(lat,lng,id,other){const c=allCands().find(x=>x.id===id);if(c&&isApp(c))mflt.app=true; // アパレル中心の店を検索から開いたときは、表示をオンにしないとピンが出ない
+  mapPos={c:[lat,lng],z:16};pendOpen=id;mflt.q='';mflt.brand='';mflt.type='';mflt.cand=true;if(other)mflt.other=true;render()}
 async function placeGo(){const t={address:mflt.q};if(await geocode(t,true)){mapPos={c:[t.lat,t.lng],z:13};mflt.q='';render()}else toast('その地名・住所は見つかりませんでした')}
 /* 地図からルートへ追加 */
 function routeBtn(sid){const r=db.routes.find(x=>x.id===mflt.route);return`<button class="sm" onclick="routeTap('${sid}')">${r?(r.storeIds.includes(sid)?'ルートから外す':'ルートに追加'):'ルートに追加…'}</button>${r?(r.storeIds[0]===sid?'':`<button class="sm" onclick="routeFirst('${sid}')">出発店舗にする</button>`):`<button class="sm" onclick="autoRoute(startOfStore('${sid}'))">ここから自動ルート</button>`}`}
@@ -820,17 +844,18 @@ function vSet(){
   <h2>データ</h2><div class="card"><div class="sub">データはこのブラウザ内だけに保存されます。ブラウザのデータ消去で消えるので、定期的にバックアップしてください。</div><div class="sub" id="pstat" style="margin-top:6px"></div>
     <div class="row" style="margin-top:10px"><button class="primary" onclick="backup()">バックアップ(JSON)</button><button onclick="backup(1)">写真つきバックアップ</button>
     <button onclick="$('#imp').click()">復元</button><input id="imp" type="file" accept=".json" hidden onchange="imp(this)">
+    ${(db.hide||[]).length?`<button onclick="snap();const n=db.hide.length;db.hide=[];save();render();toast('非表示にしていた'+n+'店を地図に戻しました',1)">非表示にした店を戻す(${db.hide.length}店)</button>`:''}
     <button onclick="sample()">サンプルデータを入れる</button><button class="danger" onclick="if(confirm('全データを消去します。元に戻せません。よろしいですか?')){db=blank();save();render()}">全消去</button></div></div>`;
 }
 async function backup(withPhotos){
   const name='shiire-backup-'+today()+(withPhotos?'-photos':'')+'.json';
-  db.settings.lastBackup=today();save();const o=JSON.parse(JSON.stringify(db));
+  const o=JSON.parse(JSON.stringify(db));o.settings.lastBackup=today();const done=()=>{db.settings.lastBackup=today();save();render()}; // 共有を取り消したときは「バックアップ済み」にしない
   if(withPhotos){toast('写真をまとめています…');try{o.photos=[];for(const p of await ptx('readonly',s=>s.getAll()))o.photos.push({id:p.id,storeId:p.storeId,date:p.date,blob:await b64(p.blob),thumb:await b64(p.thumb)})}catch(e){}}
   const text=JSON.stringify(o);
   try{const f=new File([text],name,{type:'application/json'});
-    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});render();return}
-  }catch(e){if(e.name==='AbortError'){render();return}}
-  dl(name,text,'application/json');render();
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});done();return}
+  }catch(e){if(e.name==='AbortError'){toast('バックアップを取り消しました');return}}
+  dl(name,text,'application/json');done();
 }
 function backupWarn(){
   const b=db.settings.lastBackup,n=b?days(b,today()):null;
