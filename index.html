@@ -382,6 +382,60 @@ function editRoute(id){
     o=>{if(id){if(o.start!==r.start)delete r.startName;Object.assign(r,o)}else{const n={id:uid(),storeIds:[],...o};db.routes.push(n);view.routeId=n.id}},
     id?()=>{db.routes=db.routes.filter(x=>x.id!==id);view.routeId=null}:null);
 }
+/* ルートタブの「+ ルートを作成」: 作り方を選ぶ */
+const NEWR=[
+  ['auto','🧭 おまかせで自動作成','出発店舗や地名を文字で入れると、周辺の店から方面別の候補を出します'],
+  ['map','🗺 地図で店を選ぶ','地図に移動して、ピンをタップしながら店を足していきます'],
+  ['pick','☑ 登録済みの店から選ぶ','一覧でチェックした店でルートを作ります(近い順に自動で並べ替え)'],
+  ['due','⏰ しばらく行っていない店で作る','再訪の時期が来た店を、成績の良い順に集めます'],
+  ['copy','📄 今あるルートを複製','曜日違い・逆回りなどの元にします'],
+  ['blank','✏ 名前だけ決めて空のルートを作る','あとから店を足します']];
+function newRoute(){
+  const d=$('#dlg');
+  d.innerHTML=`<h2>ルートの作り方を選ぶ</h2>${NEWR.filter(x=>x[0]!=='copy'||db.routes.length).map(x=>`<div class="card" style="cursor:pointer" onclick="$('#dlg').close();newRouteGo('${x[0]}')"><b>${x[1]}</b><div class="sub">${x[2]}</div></div>`).join('')}
+    <div class="row sp" style="margin-top:10px"><span></span><button onclick="$('#dlg').close()">やめる</button></div>`;
+  d.showModal();
+}
+const rName=()=>'ルート '+today().slice(5).replace('-','/');
+const mapCenter=()=>{const c=mapPos&&mapPos.c;if(c)return Array.isArray(c)?{lat:c[0],lng:c[1]}:{lat:c.lat,lng:c.lng};const s=db.stores.find(hasPos);return s?{lat:s.lat,lng:s.lng}:{lat:35.681,lng:139.767}};
+function newRouteGo(k){
+  if(k==='blank'){editRoute();return}
+  if(k==='map'){const n={id:uid(),name:rName(),start:'',memo:'',storeIds:[]};db.routes.push(n);save();mflt.route=n.id;go('map');toast('地図のピンをタップして「ルートに追加」を押してください');return}
+  if(k==='auto'){
+    if(typeof L==='undefined'){toast('地図の部品を読み込めていません。通信状況を確認してください。');return}
+    form('おまかせで自動作成',[
+      {name:'name',label:'ルート名',req:1,wide:1,def:'自動'+rName()},
+      {name:'stext',label:'出発店舗・出発地(店名や住所。空欄なら現在地)',wide:1,ph:'例: ブックオフ 館山 / 茨城県つくば市松代'},
+      {name:'radius',label:'探す範囲(半径km)',type:'select',def:'10',opts:[['5','5km'],['10','10km'],['20','20km'],['30','30km']]},
+      {name:'n',label:'回る店数(最大10)',type:'number',def:6,req:1},
+      {name:'pool',label:'対象',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]}
+    ],{},o=>{if(!(o.stext||'').trim())o.start='here';buildRoute(o,null,mapCenter())});return}
+  if(k==='due'){
+    const c=candidates().filter(x=>hasPos(x.s)&&!x.s.apparel);if(!c.length){toast('再訪の時期が来た店がありません');return}
+    form('しばらく行っていない店で作る',[{name:'name',label:'ルート名',req:1,wide:1,def:'再訪'+rName()},{name:'n',label:`店数(候補 ${c.length}店・最大10)`,type:'number',def:Math.min(6,c.length),req:1}],{},o=>{
+      const r={id:uid(),name:o.name,start:'',memo:'再訪おすすめから作成',storeIds:c.slice(0,Math.min(10,Math.max(1,+o.n||6))).map(x=>x.s.id)};db.routes.push(r);rSort(r.id);view.routeId=r.id});return}
+  if(k==='copy'){
+    form('今あるルートを複製',[{name:'rid',label:'元にするルート',type:'select',wide:1,opts:db.routes.map(x=>[x.id,x.name])},{name:'rev',label:'回る順番',type:'select',opts:[['0','同じ順'],['1','逆回り']]}],{rid:db.routes[db.routes.length-1].id},o=>{
+      const s=db.routes.find(x=>x.id===o.rid);if(!s)return;const r={id:uid(),name:s.name+(o.rev==='1'?' (逆回り)':' (コピー)'),start:s.start,startName:s.startName,memo:s.memo,storeIds:o.rev==='1'?[...s.storeIds].reverse():[...s.storeIds]};
+      if(s.pin&&o.rev!=='1')r.pin=s.pin;if(o.rev==='1')delete r.startName;db.routes.push(r);view.routeId=r.id});return}
+  if(k==='pick')routePick();
+}
+function routePick(){
+  const ss=db.stores.slice().sort((a,b)=>(areaOf(a)||'').localeCompare(areaOf(b)||'','ja')||a.name.localeCompare(b.name,'ja'));
+  if(!ss.length){toast('登録済みの店がありません。地図から店を登録するか、「おまかせ」をお使いください');return}
+  const d=$('#dlg');
+  d.innerHTML=`<form><h2>登録済みの店から選ぶ</h2><label>ルート名</label><input name="name" required value="${esc(rName())}">
+    <input type="search" placeholder="店名・地域で絞り込み" style="margin-top:8px" oninput="const q=this.value.trim().toLowerCase();this.form.querySelectorAll('[data-t]').forEach(e=>e.style.display=!q||e.dataset.t.includes(q)?'':'none')">
+    <div style="max-height:45vh;overflow:auto;margin-top:8px">${ss.map(s=>{const st=storeStats(s.id),rk=rankOf(st);return`<label data-t="${esc((s.name+' '+(s.address||'')+' '+s.type).toLowerCase())}" style="display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line);margin:0"><input type="checkbox" name="s" value="${s.id}" style="width:auto;flex:none"><span style="flex:1;min-width:0">${esc(s.name)}${rk.k?` <b style="color:${rk.t}">${rk.k}</b>`:''}<span class="sub"> ${esc(areaOf(s))}・${st.since==null?'未訪問':st.since+'日前'}${hasPos(s)?'':'・位置未設定'}</span></span></label>`}).join('')}</div>
+    <div class="sub" style="margin-top:6px">最初にチェックした店が出発店舗(1番目)になり、残りは近い順に並びます。最大10店です。</div>
+    <div class="row sp" style="margin-top:12px"><span id="pkn" class="sub"></span><div class="row"><button type="button" id="fc">キャンセル</button><button class="primary">ルートを作る</button></div></div></form>`;
+  const order=[];
+  d.querySelectorAll('[name=s]').forEach(c=>c.onchange=()=>{if(c.checked){if(order.length>=10){c.checked=false;toast('1つのルートは10店までです');return}order.push(c.value)}else order.splice(order.indexOf(c.value),1);d.querySelector('#pkn').textContent=order.length+'店を選択中'});
+  d.querySelector('#fc').onclick=()=>d.close();
+  d.querySelector('form').onsubmit=e=>{e.preventDefault();if(!order.length){toast('店を1つ以上選んでください');return}
+    const r={id:uid(),name:e.target.elements.name.value,start:'',memo:'',storeIds:[...order]};db.routes.push(r);if(order.every(i=>hasPos(store(i))))rSort(r.id);save();d.close();view={tab:'routes',routeId:r.id};render()};
+  d.showModal();
+}
 function rAdd(rid,sid){const r=db.routes.find(x=>x.id===rid);if(sid&&!r.storeIds.includes(sid))r.storeIds.push(sid);save();render()}
 /* 出発店舗の固定(軸): r.pin が1番目の店と同じ間は、並べ替え・外す・近い順のどれでも動かない */
 const pinned=r=>!!r&&!!r.pin&&r.storeIds[0]===r.pin;
@@ -401,7 +455,7 @@ function mapUrl(r){
 }
 function vRoutes(){
   const r=view.routeId&&db.routes.find(x=>x.id===view.routeId);
-  if(!r)return`<div class="row sp"><h2>ルート (${db.routes.length})</h2><div class="row"><button onclick="go('map')">地図から自動作成</button><button class="primary" onclick="editRoute()">+ ルートを作成</button></div></div>
+  if(!r)return`<div class="row sp"><h2>ルート (${db.routes.length})</h2><div class="row"><button class="primary" onclick="newRoute()">+ ルートを作成</button></div></div>
     ${db.routes.length?db.routes.map(x=>`<div class="card" style="cursor:pointer" onclick="view.routeId='${x.id}';render()"><b>${esc(x.name)}</b><div class="sub">${x.storeIds.map(i=>esc(store(i)?.name)).join(' → ')||'店舗未設定'}</div></div>`).join(''):'<div class="empty">ルートがありません。よく回る順路を登録しておくと、当日はチェックリストとして使えます。</div>'}`;
   const rest=db.stores.filter(s=>!r.storeIds.includes(s.id)),url=mapUrl(r),t=today();
   return`<button onclick="view.routeId=null;render()">← ルート一覧</button>
@@ -572,8 +626,10 @@ async function findStart(text,center){
 async function buildRoute(o,b,origin,st){
   let here=false;
   if(!st&&(o.stext||'').trim()){st=await findStart(o.stext,origin);if(!st){toast(`「${o.stext}」に当たる店や地名が見つかりませんでした。ルートは作成していません。`);return}}
-  if(st){origin={lat:st.lat,lng:st.lng};if(!b.contains([st.lat,st.lng])){const h=(b.getNorth()-b.getSouth())/2,w=(b.getEast()-b.getWest())/2;b=L.latLngBounds([st.lat-h,st.lng-w],[st.lat+h,st.lng+w])}}
-  else if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){toast('現在地を取得できなかったため、地図の中心を出発地にします。')}}
+  if(st){origin={lat:st.lat,lng:st.lng};if(b&&!b.contains([st.lat,st.lng])){const h=(b.getNorth()-b.getSouth())/2,w=(b.getEast()-b.getWest())/2;b=L.latLngBounds([st.lat-h,st.lng-w],[st.lat+h,st.lng+w])}}
+  else if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){if(o.radius){toast('現在地を取得できませんでした。出発店舗か地名を文字で指定してください。ルートは作成していません。');return}toast('現在地を取得できなかったため、地図の中心を出発地にします。')}}
+  // ルートタブから作るとき: 地図の表示範囲の代わりに、出発点から半径 o.radius km を探す範囲にする
+  if(o.radius){const rk=Math.min(50,Math.max(1,+o.radius||10)),dy=rk/111,dx=rk/(111*Math.cos(origin.lat*Math.PI/180));b=L.latLngBounds([origin.lat-dy,origin.lng-dx],[origin.lat+dy,origin.lng+dx])}
   const pool=[];
   // 登録済み: 期待度・成績が良く、しばらく行っていない店ほど優先。最近行った店は後回し
   if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&!s.apparel&&b.contains([s.lat,s.lng])&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
