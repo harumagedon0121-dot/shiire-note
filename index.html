@@ -577,7 +577,7 @@ function drawCands(){
   const list=candsIn(map.getBounds().pad(0.05));
   // 同じ場所に重なる店(併設店など)は、ピンを右へずらして全部タップできるようにする
   const used={},pk=(la,ln)=>la.toFixed(4)+','+ln.toFixed(4);
-  db.stores.forEach(s=>{if(hasPos(s)&&(!mflt.type||s.type===mflt.type))used[pk(s.lat,s.lng)]=1.2});
+  db.stores.forEach(s=>{if(hasPos(s)&&brandHit(s))used[pk(s.lat,s.lng)]=1.2});
   list.slice(0,500).forEach(c=>{const k=pk(c.lat,c.lng),sh=Math.round((used[k]||0)*34);used[k]=(used[k]||0)+1;
     const m=L.marker([c.lat,c.lng],{icon:(b=>L.divIcon({className:'',html:`<div class="cpin" style="background:${b.bg};color:${b.fg}">${esc(b.ab)}</div>`,iconSize:[32,21],iconAnchor:[16-sh,10],popupAnchor:[sh,-10]}))(bstyle(c.brand,c.src==='ov'?'':c.name))}).addTo(candLayer).bindPopup(()=>candPopup(c));if(c.id===pendOpen){pendOpen=null;pendM=m;const L0=candLayer;setTimeout(()=>{pendM=null;if(L0===candLayer&&L0.hasLayer(m))m.openPopup()},80)}});
   st.textContent=`この範囲の未登録の店: ${list.length}件`+(list.length>500?'(多いため500件まで表示。拡大してください)':'');
@@ -617,12 +617,14 @@ function km(a,b){const r=Math.PI/180,x=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a
 /* st を渡すと、その店を出発店舗(1番目)に固定する。st={lat,lng,name,s(登録済みの店) または c(未登録の店)} */
 function autoRoute(st){
   if(!map)return;
-  if(map.getZoom()<9){toast('範囲が広すぎます。回りたい地域まで地図を拡大してください。');return}
+  if(!st&&map.getZoom()<7){toast('範囲が広すぎます。回りたい地域まで地図を拡大してください。');return}
   const b=map.getBounds(),c=map.getCenter();map.closePopup();
   form(st?`「${st.name}」から出発するルートを作成`:'この範囲でルートを自動作成',[
     {name:'name',label:'ルート名',req:1,wide:1,def:'自動ルート '+today().slice(5).replace('-','/')},
     ...(st?[]:[{name:'start',label:'出発地',type:'select',opts:[['center','地図の中心'],['here','現在地']]}]),
     {name:'n',label:'回る店数(最大10)',type:'number',def:6,req:1},
+    // 探す範囲: 以前は「地図に見えている範囲」だけだったので、拡大してピンを押すと近所の1〜2店しか入らなかった
+    {name:'radius',label:'探す範囲',type:'select',def:st?'10':(map.getZoom()>=13?'10':''),opts:[...(st?[]:[['','地図に見えている範囲']]),['5','出発点から半径5km'],['10','出発点から半径10km'],['20','出発点から半径20km'],['30','出発点から半径30km']]},
     ...(st?[]:[{name:'stext',label:'出発店舗を文字で指定(店名や住所。入れると上の出発地より優先)',wide:1,ph:'例: ブックオフ 館山 / 千葉県館山市北条'}]),
     {name:'pool',label:'対象',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]},
     brandField()
@@ -650,12 +652,12 @@ async function buildRoute(o,b,origin,st){
   db.settings.rb=[...BS];save();
   if(!st&&(o.stext||'').trim()){st=await findStart(o.stext,origin);if(!st){toast(`「${o.stext}」に当たる店や地名が見つかりませんでした。ルートは作成していません。`);return}}
   if(st){origin={lat:st.lat,lng:st.lng};if(b&&!b.contains([st.lat,st.lng])){const h=(b.getNorth()-b.getSouth())/2,w=(b.getEast()-b.getWest())/2;b=L.latLngBounds([st.lat-h,st.lng-w],[st.lat+h,st.lng+w])}}
-  else if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){if(o.radius){toast('現在地を取得できませんでした。出発店舗か地名を文字で指定してください。ルートは作成していません。');return}toast('現在地を取得できなかったため、地図の中心を出発地にします。')}}
+  else if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){if(!b){toast('現在地を取得できませんでした。出発店舗か地名を文字で指定してください。ルートは作成していません。');return}toast('現在地を取得できなかったため、地図の中心を出発地にします。')}}
   // ルートタブから作るとき: 地図の表示範囲の代わりに、出発点から半径 o.radius km を探す範囲にする
   if(o.radius){const rk=Math.min(50,Math.max(1,+o.radius||10)),dy=rk/111,dx=rk/(111*Math.cos(origin.lat*Math.PI/180));b=L.latLngBounds([origin.lat-dy,origin.lng-dx],[origin.lat+dy,origin.lng+dx])}
   const pool=[];
   // 登録済み: 期待度・成績が良く、しばらく行っていない店ほど優先。最近行った店は後回し
-  if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&!s.apparel&&b.contains([s.lat,s.lng])&&(BS.size?bOk(s.type,s.name):(o.radius||!mflt.type||s.type===mflt.type))).forEach(s=>{
+  if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&!s.apparel&&b.contains([s.lat,s.lng])&&bOk(s.type,s.name)).forEach(s=>{
     const st=storeStats(s.id),due=st.since==null||st.since>=db.settings.revisit;
     pool.push({lat:s.lat,lng:s.lng,s,w:due?Math.max(.3,1+.25*((+s.rating||0)+2+(st.perVisit>0?2:st.perVisit<0?-2:0))):.3})});
   if(o.pool!=='reg'){const mb=mflt.brand;mflt.brand='';const cl=candsIn(b);mflt.brand=mb;cl.filter(c=>bOk(c.brand,c.name)).forEach(c=>pool.push({lat:c.lat,lng:c.lng,c,w:1}))}
@@ -680,6 +682,7 @@ async function buildRoute(o,b,origin,st){
       memo:`自動作成${label?'('+label+')':''}・直線距離の合計 約${len(pick).toFixed(1)}km${added?`・新規登録 ${added}店`:''}`,storeIds:ids};
     if(fix)r.pin=ids[0];
     db.routes.push(r);save();mflt.route=r.id;mapPos=null;view={tab:'routes',routeId:r.id};render();
+    if(pick.length<n)toast(`探す範囲に対象の店が${pick.length}店しかなかったので、${pick.length}店のルートになりました。範囲を広げるか、チェーンの絞り込みを減らすと増やせます。`);
   };
   // 候補: 近場まとめ + 東西南北。中身が同じ案は1つにまとめる
   const opts=[],seen=new Set();
@@ -733,14 +736,15 @@ function routeTap(sid){
 }
 function candRoute(cid){const c=allCands().find(x=>x.id===cid);if(!c)return;const s=candToStore(c);save();routeTap(s.id)}
 function pinInfo(s,st){return{col:st.perVisit==null||!st.n?'#6b7280':st.perVisit>0?'#15803d':'#b91c1c',due:st.since==null||st.since>=db.settings.revisit}}
+// チェーンの絞り込みは、未登録の店だけでなく登録済みの店にも効かせる
+const brandHit=s=>!mflt.brand||s.type===mflt.brand||(s.name||'').includes(mflt.brand);
 function vMap(){
   const types=[...new Set(db.stores.map(s=>s.type).filter(Boolean))],noPos=db.stores.filter(s=>!hasPos(s)),p=view.place&&store(view.place),er=db.routes.find(r=>r.id===mflt.route);
   return`${p?`<div class="card warn">「${esc(p.name)}」の場所を地図上でタップしてください <button class="sm" onclick="view.place=null;render()">やめる</button></div>`:''}
   ${er?`<div class="card row sp"><span>ルート「${esc(er.name)}」(${er.storeIds.length}店)を編集中。ピンをタップして「ルートに追加」</span><span class="row"><button class="sm" onclick="view={tab:'routes',routeId:'${er.id}'};render()">ルート画面へ</button><button class="sm" onclick="mflt.route='';render()">編集を終える</button></span></div>`:''}
   <div class="row" style="margin-bottom:8px"><input style="flex:1;width:auto" type="search" placeholder="店名・チェーン・地名で検索(例: セカンドストリート 館山)" value="${esc(mflt.q||'')}" onchange="mflt.q=this.value;render()"><button onclick="render()">検索</button></div>${mapResults()}
-  <div class="filters"><select onchange="mflt.type=this.value;render()"><option value="">全業態</option>${types.map(t=>`<option ${mflt.type===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
-  <select onchange="mflt.route=this.value;mapPos=null;render()"><option value="">ルート表示なし</option>${db.routes.map(r=>`<option value="${r.id}" ${mflt.route===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
-  <select onchange="mflt.brand=this.value;render()"><option value="">全チェーン</option>${BRANDS.map(([b,n])=>`<option value="${esc(b)}" ${mflt.brand===b?'selected':''}>${esc(b)} (${n})</option>`).join('')}</select>
+  <div class="filters"><select onchange="mflt.brand=this.value;render()"><option value="">表示するチェーン: すべて</option>${BRANDS.map(([b,n])=>`<option value="${esc(b)}" ${mflt.brand===b?'selected':''}>${esc(b)} だけ表示 (${n})</option>`).join('')}</select>
+  ${db.routes.length?`<select onchange="mflt.route=this.value;mapPos=null;render()"><option value="">ルートを地図に重ねる: なし</option>${db.routes.map(r=>`<option value="${r.id}" ${mflt.route===r.id?'selected':''}>ルート: ${esc(r.name)} (${r.storeIds.length}店)</option>`).join('')}</select>`:''}
   <button onclick="locate()">現在地へ</button><button class="primary" onclick="autoRoute()">この範囲でルートを作る</button></div>
   <div class="row sub" style="margin-bottom:6px;gap:14px">
     <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" style="width:auto" ${mflt.cand?'checked':''} onchange="mflt.cand=this.checked;render()">未登録の店を表示</label>
@@ -763,7 +767,7 @@ function initMap(){
   const r=db.routes.find(x=>x.id===mflt.route),pts=[];
   let openLater=null;
   candLayer=L.layerGroup().addTo(map);map.on('moveend',()=>{mapPos={c:map.getCenter(),z:map.getZoom()};saveUI();drawCands()});
-  db.stores.filter(s=>hasPos(s)&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
+  db.stores.filter(s=>hasPos(s)&&(brandHit(s)||(r&&r.storeIds.includes(s.id)))).forEach(s=>{
     const st=storeStats(s.id),pi=pinInfo(s,st),idx=r?r.storeIds.indexOf(s.id):-1,n=(s.notes||[])[0];
     const mk=L.marker([s.lat,s.lng],{opacity:r&&idx<0?.45:1,zIndexOffset:1000,icon:storePin(s,st,idx)}).addTo(map)
       .bindPopup(`<b>${RATE[s.rating]||''} ${esc(s.name)}</b><br><span class="sub">${esc(s.type)} ${esc(s.hours)}</span>${s.saleDays?`<br>セール: ${esc(s.saleDays)}`:''}
