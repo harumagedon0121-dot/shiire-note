@@ -124,12 +124,18 @@ function storeStats(sid){
   const its=db.items.filter(i=>i.storeId===sid);
   const dates=new Set([...db.visits.filter(v=>v.storeId===sid).map(v=>v.date),...its.map(i=>i.date)]);
   const buy=new Set(its.map(i=>i.date));
-  let real=0,exp=0,inv=0,soldInv=0,turns=[],stock=0;
-  its.forEach(i=>{const c=calc(i);inv+=c.invest;if(c.sold){real+=c.profit;soldInv+=c.invest;if(c.turn!=null)turns.push(c.turn)}else{exp+=c.profit;stock++}});
+  let real=0,exp=0,inv=0,soldInv=0,turns=[],stock=0,aP=0;
+  // 見込み: 売れた物は実際の利益、在庫は想定売値からの利益。想定売値が空の在庫は計算に入れない
+  its.forEach(i=>{const c=calc(i);if(c.sold||+i.expected)aP+=c.profit;inv+=c.invest;if(c.sold){real+=c.profit;soldInv+=c.invest;if(c.turn!=null)turns.push(c.turn)}else{exp+=c.profit;stock++}});
   const last=[...dates].sort().pop()||null,v=dates.size;
   return{n:its.length,visits:v,miss:v?(v-buy.size)/v:null,real,exp,inv,stock,last,
     roi:soldInv?real/soldInv:null,turn:turns.length?turns.reduce((a,b)=>a+b,0)/turns.length:null,
-    since:last?days(last,today()):null,perVisit:v?real/v:null};
+    since:last?days(last,today()):null,perVisit:v?real/v:null,avg:v&&its.length?aP/v:null};
+}
+/* 枠の色のランク: 1回の訪問あたりの見込み利益(空振りの訪問も回数に入れる)で決める。基準は設定で変更可 */
+function rankOf(st){
+  const a=st.avg,s=db.settings,g=+s.gold||5000,sv=+s.silver||2000,bz=+s.bronze||500;
+  return a==null?{k:'なし',c:'#9ca3af',t:'#374151'}:a>=g?{k:'金',c:'#f5b800',t:'#8a6100'}:a>=sv?{k:'銀',c:'#c3cad5',t:'#4b5563'}:a>=bz?{k:'銅',c:'#b8692e',t:'#8a4a1c'}:a>0?{k:'青',c:'#3b82f6',t:'#1d4ed8'}:{k:'赤',c:'#dc2626',t:'#b91c1c'};
 }
 
 /* ---------- 汎用フォーム ---------- */
@@ -472,14 +478,11 @@ function starSet(){
   const a=db.stores.map(s=>({id:s.id,st:storeStats(s.id)})).filter(x=>x.st.visits>=2&&x.st.perVisit>0).sort((x,y)=>y.st.perVisit-x.st.perVisit);
   return new Set(a.slice(0,Math.ceil(a.length/3)).map(x=>x.id));
 }
-/* 登録済みの店のピン: 大きさ=仕入れ点数、枠の色=損益、下の数字=1訪問あたり利益、★=稼ぎ頭、!=しばらく行っていない */
-function storePin(s,st,idx,star,maxN){
-  // 大きさは4段階だけ: 実績なし26 / 少34 / 中44 / 多56。自分の最多仕入れ店との比で決める(中は3点以上、多は8点以上が条件)
-  const ratio=maxN?st.n/maxN:0,w=!st.n?26:st.n>=8&&ratio>=.66?56:st.n>=3&&ratio>=.33?44:34;
-  const b=bstyle(s.osm&&BRANDS.some(x=>x[0]===s.type)?s.type:'',s.name);
-  const ring=!st.n||st.perVisit==null?'#9ca3af':st.perVisit>0?'#16a34a':'#dc2626',due=st.since==null||st.since>=db.settings.revisit;
-  const lab=st.n&&st.visits?`<div class="plabel" style="color:${st.perVisit>0?'#15803d':st.perVisit<0?'#b91c1c':'#374151'}"><span style="color:#374151">${st.n}点</span> ${yenS(st.perVisit)}</div>`:'';
-  const html=`<div class="spin" style="width:${w}px;height:${w}px;font-size:${w>=56?15:w>=44?13:w>=34?11:9}px;border-width:${w>=44?5:w>=34?4:3}px;background:${b.bg};color:${b.fg};border-color:${ring};${st.visits>=3&&st.perVisit<0?'opacity:.7;':''}">${esc(b.ab)}${idx>=0?`<i class="b1 no">${idx+1}</i>`:due?'<i class="b1">!</i>':''}${star?'<i class="b2">★</i>':''}${lab}</div>`;
+/* 登録済みの店のピン: 大きさは全店同じ。枠の色=1訪問あたり見込み利益のランク(金>銀>銅>青>赤、灰=実績なし)、下の数字=その金額、!=しばらく行っていない */
+function storePin(s,st,idx){
+  const w=40,rk=rankOf(st),b=bstyle(s.osm&&BRANDS.some(x=>x[0]===s.type)?s.type:'',s.name),due=st.since==null||st.since>=db.settings.revisit;
+  const lab=st.avg!=null?`<div class="plabel" style="color:${rk.t}">1回 ${yenS(st.avg)}</div>`:'';
+  const html=`<div class="spin" style="width:${w}px;height:${w}px;font-size:12px;border-width:5px;background:${b.bg};color:${b.fg};border-color:${rk.c};${rk.k==='金'?'box-shadow:0 0 0 2px #fff,0 0 9px 3px rgba(245,184,0,.9);':''}">${esc(b.ab)}${idx>=0?`<i class="b1 no">${idx+1}</i>`:due?'<i class="b1">!</i>':''}${lab}</div>`;
   return L.divIcon({className:'',html,iconSize:[w,w],iconAnchor:[w/2,w/2],popupAnchor:[0,-w/2]});
 }
 function drawCands(){
@@ -607,11 +610,9 @@ function vMap(){
     <span id="cstat"></span></div>
   ${typeof L==='undefined'?'<div class="card bad">地図を読み込めませんでした。インターネット接続を確認してください。</div>':'<div id="map"></div>'}
   <div class="sub" style="line-height:2">
-    <span class="lg"><b style="width:16px;height:16px;border-radius:50%;background:#64748b;border:3px solid #16a34a"></b>丸＝登録済み(枠が緑＝黒字)</span>
-    <span class="lg"><b style="width:16px;height:16px;border-radius:50%;background:#64748b;border:3px solid #dc2626"></b>赤枠＝赤字</span>
-    <span class="lg"><b style="width:16px;height:16px;border-radius:50%;background:#64748b;border:3px solid #9ca3af"></b>灰枠＝実績なし</span>
-    <span class="lg"><b style="width:9px;height:9px;border-radius:50%;background:#64748b"></b><b style="width:14px;height:14px;border-radius:50%;background:#64748b"></b><b style="width:20px;height:20px;border-radius:50%;background:#64748b"></b>大きさ3段階＝仕入れ点数(少・中・多)</span>
-    <span class="lg">下の表示＝仕入れ点数と1訪問あたりの利益</span><span class="lg">★＝稼ぎ頭</span><span class="lg">!＝${db.settings.revisit}日以上行っていない</span>
+    <span class="lg">丸＝登録済み。枠の色＝1回の訪問あたりの見込み利益:</span>
+    ${[['#f5b800','金 '+yenS(+db.settings.gold||5000)+'以上'],['#c3cad5','銀 '+yenS(+db.settings.silver||2000)+'以上'],['#b8692e','銅 '+yenS(+db.settings.bronze||500)+'以上'],['#3b82f6','青 それ未満の黒字'],['#dc2626','赤 赤字'],['#9ca3af','灰 実績なし']].map(([c,t])=>`<span class="lg"><b style="width:16px;height:16px;border-radius:50%;background:#64748b;border:3px solid ${c}"></b>${t}</span>`).join('')}
+    <span class="lg">!＝${db.settings.revisit}日以上行っていない</span>
     <span class="lg"><b style="width:20px;height:13px;border-radius:4px;background:#f7a600"></b>四角＝未登録(チェーンの色と略称)</span></div>
   <div class="row sub" style="margin-top:6px"><button class="sm" onclick="findCands()">載っていない店を別データでも探す(遅い)</button><span id="mstat">店舗データ: Overture Maps Foundation / OpenStreetMap</span></div>
   ${noPos.length?`<h2>位置が未設定の店舗 (${noPos.length})</h2>`+noPos.map(s=>`<div class="card row sp"><span>${esc(s.name)} <span class="sub">${esc(s.address||'住所未入力')}</span></span><span>${s.address?`<button class="sm" onclick="geoBtn('${s.id}')">住所から取得</button> `:''}<button class="sm" onclick="view.place='${s.id}';render()">地図で指定</button></span></div>`).join(''):''}`;
@@ -621,13 +622,13 @@ function initMap(){
   map=L.map('map');
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
   const r=db.routes.find(x=>x.id===mflt.route),pts=[];
-  let openLater=null;const stars=starSet(),cnt={};db.items.forEach(i=>cnt[i.storeId]=(cnt[i.storeId]||0)+1);const maxN=Math.max(0,...Object.values(cnt));
+  let openLater=null;
   candLayer=L.layerGroup().addTo(map);map.on('moveend',()=>{mapPos={c:map.getCenter(),z:map.getZoom()};saveUI();drawCands()});
   db.stores.filter(s=>hasPos(s)&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
     const st=storeStats(s.id),pi=pinInfo(s,st),idx=r?r.storeIds.indexOf(s.id):-1,n=(s.notes||[])[0];
-    const mk=L.marker([s.lat,s.lng],{opacity:r&&idx<0?.45:1,zIndexOffset:1000,icon:storePin(s,st,idx,stars.has(s.id),maxN)}).addTo(map)
+    const mk=L.marker([s.lat,s.lng],{opacity:r&&idx<0?.45:1,zIndexOffset:1000,icon:storePin(s,st,idx)}).addTo(map)
       .bindPopup(`<b>${RATE[s.rating]||''} ${esc(s.name)}</b><br><span class="sub">${esc(s.type)} ${esc(s.hours)}</span>${s.saleDays?`<br>セール: ${esc(s.saleDays)}`:''}
-        <br>1訪問あたり <b>${yen(st.perVisit)}</b>・空振り率 ${pct(st.miss)}<br>最終訪問 ${st.since==null?'なし':st.since+'日前'}<br>仕入れ ${st.n}点・確定利益 <b>${yen(st.real)}</b>・ROI ${pct(st.roi)}
+        <br>1訪問あたり見込み <b style="color:${rankOf(st).t}">${st.avg==null?'—':yen(Math.round(st.avg))}</b>${st.avg==null?'':'('+rankOf(st).k+')'}<br>うち確定分 <b>${yen(st.perVisit)}</b>・空振り率 ${pct(st.miss)}<br>最終訪問 ${st.since==null?'なし':st.since+'日前'}<br>仕入れ ${st.n}点・確定利益 <b>${yen(st.real)}</b>・ROI ${pct(st.roi)}
         ${n?`<div class="sub" style="margin-top:4px">${esc(n.date)} ${esc(n.text)}</div>`:''}
         <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="editItem(null,'${s.id}')">+仕入れ</button><button class="sm" onclick="addVisit('${s.id}')">訪問</button>${routeBtn(s.id)}<button class="sm" onclick="view={tab:'stores',storeId:'${s.id}'};render()">詳細</button><a class="btn sm" style="padding:2px 8px;font-size:13px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">ナビ</a><button class="sm" onclick="addPhoto('${s.id}')">📷</button></div><div class="pp" data-sid="${s.id}"></div>`);
     if(!r||idx>=0)pts.push([s.lat,s.lng]);
@@ -697,6 +698,11 @@ function vSet(){
     <div><label>送料(既定)</label><input type="number" value="${s.ship}" onchange="setS('ship',this.value)"></div>
     <div><label>滞留とみなす日数</label><input type="number" value="${s.stale}" onchange="setS('stale',this.value)"></div>
     <div><label>再訪を促す日数</label><input type="number" value="${s.revisit}" onchange="setS('revisit',this.value)"></div></div></div>
+  <h2>地図の枠の色の基準(1回の訪問あたりの見込み利益)</h2><div class="card"><div class="grid2">
+    <div><label>金枠 (円以上)</label><input type="number" value="${+s.gold||5000}" onchange="setS('gold',this.value)"></div>
+    <div><label>銀枠 (円以上)</label><input type="number" value="${+s.silver||2000}" onchange="setS('silver',this.value)"></div>
+    <div><label>銅枠 (円以上)</label><input type="number" value="${+s.bronze||500}" onchange="setS('bronze',this.value)"></div></div>
+    <div class="sub" style="margin-top:6px">見込み利益＝売れた物の実際の利益＋在庫の想定利益。これを訪問回数(空振りも含む)で割った金額で色が決まります。基準未満の黒字は青、赤字は赤、実績なしは灰です。</div></div>
   <h2>データ</h2><div class="card"><div class="sub">データはこのブラウザ内だけに保存されます。ブラウザのデータ消去で消えるので、定期的にバックアップしてください。</div><div class="sub" id="pstat" style="margin-top:6px"></div>
     <div class="row" style="margin-top:10px"><button class="primary" onclick="backup()">バックアップ(JSON)</button><button onclick="backup(1)">写真つきバックアップ</button>
     <button onclick="$('#imp').click()">復元</button><input id="imp" type="file" accept=".json" hidden onchange="imp(this)">
