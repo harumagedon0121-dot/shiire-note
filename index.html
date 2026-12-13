@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仕入れノート</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="仕入れノート">
+<meta name="theme-color" content="#0f766e">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+#map{height:65vh;border-radius:10px;border:1px solid var(--line);z-index:0;margin-bottom:8px}
+.pin{width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.pin.due{border-color:#f59e0b}
+.cpin{width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;margin:0 3px 0 8px}
+.leaflet-popup-content{font-size:13.5px;line-height:1.5;min-width:210px}
+.leaflet-popup-content .sub{color:#6b7280}
+:root{--bg:#f6f5f1;--card:#fff;--fg:#1f2328;--sub:#6b7280;--line:#e2e0d8;--acc:#0f766e;--accfg:#fff;--warn:#b45309;--bad:#b91c1c;--good:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#16181b;--card:#202327;--fg:#e8e6e1;--sub:#9aa0a8;--line:#33373d;--acc:#2dd4bf;--accfg:#06201d;--warn:#fbbf24;--bad:#f87171;--good:#4ade80}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif;background:var(--bg);color:var(--fg);font-size:15px;line-height:1.55}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);z-index:5}
+h1{font-size:17px;margin:0;padding:10px 14px 4px}
+nav{display:flex;overflow-x:auto;padding:0 8px}
+nav button{border:0;background:none;color:var(--sub);padding:8px 12px;font-size:14px;border-bottom:3px solid transparent;white-space:nowrap;cursor:pointer}
+nav button.on{color:var(--acc);border-color:var(--acc);font-weight:600}
+main{max-width:980px;margin:0 auto;padding:14px}
+h2{font-size:16px;margin:18px 0 8px}
+h2:first-child{margin-top:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi b{display:block;font-size:22px}
+.kpi span,.sub{color:var(--sub);font-size:12.5px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sp{justify-content:space-between}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:6px 12px;border-radius:8px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary,.btn.primary{background:var(--acc);color:var(--accfg);border-color:var(--acc);font-weight:600}
+button.danger{color:var(--bad)}
+button.sm{padding:2px 8px;font-size:13px}
+input,select,textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+textarea{min-height:70px}
+label{display:block;font-size:12.5px;color:var(--sub);margin-top:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--sub);font-weight:500;font-size:12px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.click{cursor:pointer}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:99px;padding:0 8px;margin-right:4px;color:var(--sub)}
+.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);width:min(520px,94vw);padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.note{border-left:3px solid var(--line);padding:2px 10px;margin:6px 0}
+.empty{color:var(--sub);text-align:center;padding:22px 8px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header><h1>仕入れノート</h1><nav id="nav"></nav></header>
+<main id="main"></main>
+<dialog id="dlg"></dialog>
+<script>
+const KEY='shiire-note-v1';
+const $=s=>document.querySelector(s);
+const blank=()=>({stores:[],items:[],visits:[],routes:[],settings:{fee:10,ship:0,stale:60,revisit:30}});
+let db=load(), view={tab:'dash'}, flt={q:'',store:'',status:''};
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.stores)return Object.assign(blank(),d)}catch(e){}return blank()}
+function save(){localStorage.setItem(KEY,JSON.stringify(db))}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const days=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);
+const yen=n=>n==null?'—':'¥'+Math.round(n).toLocaleString('ja-JP');
+const pct=v=>v==null?'—':Math.round(v*100)+'%';
+const cls=n=>n>0?'good':n<0?'bad':'';
+const store=id=>db.stores.find(s=>s.id===id);
+const isSold=i=>i.sold!==''&&i.sold!=null;
+
+/* ---------- 計算 ---------- */
+function calc(i){
+  const fee=(i.fee===''||i.fee==null?db.settings.fee:+i.fee)/100, ship=i.ship===''||i.ship==null?+db.settings.ship:+i.ship;
+  const q=+i.qty||1,cost=+i.cost||0,sold=isSold(i),price=sold?+i.sold:(+i.expected||0);
+  const profit=Math.round((price*(1-fee)-ship-cost)*q);
+  return{sold,profit,invest:cost*q,roi:cost?profit/(cost*q):null,
+    turn:sold&&i.soldDate?days(i.date,i.soldDate):null,age:sold?null:days(i.date,today())};
+}
+function storeStats(sid){
+  const its=db.items.filter(i=>i.storeId===sid);
+  const dates=new Set([...db.visits.filter(v=>v.storeId===sid).map(v=>v.date),...its.map(i=>i.date)]);
+  const buy=new Set(its.map(i=>i.date));
+  let real=0,exp=0,inv=0,soldInv=0,turns=[],stock=0;
+  its.forEach(i=>{const c=calc(i);inv+=c.invest;if(c.sold){real+=c.profit;soldInv+=c.invest;if(c.turn!=null)turns.push(c.turn)}else{exp+=c.profit;stock++}});
+  const last=[...dates].sort().pop()||null,v=dates.size;
+  return{n:its.length,visits:v,miss:v?(v-buy.size)/v:null,real,exp,inv,stock,last,
+    roi:soldInv?real/soldInv:null,turn:turns.length?turns.reduce((a,b)=>a+b,0)/turns.length:null,
+    since:last?days(last,today()):null,perVisit:v?real/v:null};
+}
+
+/* ---------- 汎用フォーム ---------- */
+function form(title,fields,val,onSave,onDel){
+  const d=$('#dlg');
+  const inp=f=>{
+    const v=val[f.name]??f.def??'',a=`name="${f.name}" ${f.req?'required':''} ${f.ph?`placeholder="${esc(f.ph)}"`:''}`;
+    if(f.type==='textarea')return`<textarea ${a}>${esc(v)}</textarea>`;
+    if(f.type==='select')return`<select ${a}>${f.opts.map(([k,l])=>`<option value="${esc(k)}" ${k==v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
+    return`<input type="${f.type||'text'}" ${f.type==='number'?'step="any" inputmode="decimal"':''} ${a} value="${esc(v)}">`;
+  };
+  d.innerHTML=`<form><h2>${esc(title)}</h2><div class="grid2">${fields.map(f=>`<div style="${f.wide?'grid-column:1/-1':''}"><label>${esc(f.label)}${f.req?' *':''}</label>${inp(f)}</div>`).join('')}</div>
+  <div class="row sp" style="margin-top:14px"><div>${onDel?'<button type="button" class="danger" id="fd">削除</button>':''}</div><div class="row"><button type="button" id="fc">キャンセル</button><button class="primary">保存</button></div></div></form>`;
+  d.querySelector('#fc').onclick=()=>d.close();
+  if(onDel)d.querySelector('#fd').onclick=()=>{if(confirm('削除しますか?')){onDel();save();d.close();render()}};
+  d.querySelector('form').onsubmit=e=>{
+    e.preventDefault();const o={};
+    fields.forEach(f=>{const v=e.target.elements[f.name].value.trim();o[f.name]=f.type==='number'?(v===''?'':+v):v});
+    onSave(o);save();d.close();render();
+  };
+  d.showModal();
+}
+
+/* ---------- 店舗 ---------- */
+const STORE_F=[
+  {name:'name',label:'店舗名',req:1,wide:1},
+  {name:'type',label:'業態',ph:'リサイクル店 / 家電量販 / ドラッグストア…'},
+  {name:'rating',label:'期待度',type:'select',opts:[['','未評価'],['3','◎ 主力'],['2','○ 普通'],['1','△ ついで']]},
+  {name:'address',label:'住所(ルート作成に使用)',wide:1},
+  {name:'hours',label:'営業時間',ph:'10:00-20:00'},
+  {name:'saleDays',label:'値下げ・セール日',ph:'毎週水曜 / 月末 / 20日'},
+  {name:'tags',label:'得意ジャンル(カンマ区切り)',wide:1,ph:'ゲーム, 家電, おもちゃ'},
+  {name:'caution',label:'注意点(駐車場・購入制限など)',wide:1}
+];
+function editStore(id){
+  const s=id?store(id):{};
+  form(id?'店舗を編集':'店舗を追加',STORE_F,s,o=>{const old=s.address;let t=s;if(id)Object.assign(s,o);else db.stores.push(t={id:uid(),notes:[],...o});
+      if(t.address&&(!hasPos(t)||old!==t.address))geocode(t,true).then(ok=>ok&&render())},
+    id?()=>{db.stores=db.stores.filter(x=>x.id!==id);db.items=db.items.filter(x=>x.storeId!==id);db.visits=db.visits.filter(x=>x.storeId!==id);db.routes.forEach(r=>r.storeIds=r.storeIds.filter(x=>x!==id));view={tab:'stores'}}:null);
+}
+function addNote(sid){
+  form('傾向メモを追加',[{name:'date',label:'日付',type:'date',def:today(),req:1},{name:'kind',label:'種類',type:'select',opts:[['傾向','傾向'],['値付け','値付け'],['セール','セール'],['品揃え','品揃え'],['その他','その他']]},{name:'text',label:'内容',type:'textarea',req:1,wide:1}],{},
+    o=>{const s=store(sid);(s.notes=s.notes||[]).unshift({id:uid(),...o})});
+}
+function delNote(sid,nid){const s=store(sid);s.notes=s.notes.filter(n=>n.id!==nid);save();render()}
+function addVisit(sid){
+  form('訪問を記録(空振りも記録)',[{name:'date',label:'日付',type:'date',def:today(),req:1},{name:'minutes',label:'滞在(分)',type:'number'},{name:'memo',label:'メモ',type:'textarea',wide:1,ph:'棚替えあり、ワゴン無し など'}],{},
+    o=>db.visits.push({id:uid(),storeId:sid,...o}));
+}
+function tagsHtml(s){return(s.tags||'').split(/[,、]/).map(t=>t.trim()).filter(Boolean).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}
+const RATE={3:'◎',2:'○',1:'△'};
+function statLine(st){return`訪問${st.visits}回・空振り率 ${pct(st.miss)}・確定利益 <b class="${cls(st.real)}">${yen(st.real)}</b>・ROI ${pct(st.roi)}・1訪問あたり ${yen(st.perVisit)}・最終訪問 ${st.since==null?'なし':st.since+'日前'}`}
+function vStores(){
+  if(view.storeId&&store(view.storeId))return vStore(store(view.storeId));
+  const q=flt.q.toLowerCase();
+  const list=db.stores.filter(s=>!q||[s.name,s.type,s.tags,s.address].join(' ').toLowerCase().includes(q));
+  return`<div class="row sp"><h2>店舗 (${db.stores.length})</h2><button class="primary" onclick="editStore()">+ 店舗を追加</button></div>
+  <div class="filters"><input placeholder="店名・ジャンルで検索" value="${esc(flt.q)}" onchange="flt.q=this.value;render()"></div>
+  ${list.length?list.map(s=>{const st=storeStats(s.id),n=(s.notes||[])[0];return`<div class="card" style="cursor:pointer" onclick="view.storeId='${s.id}';render()">
+    <div class="row sp"><b>${RATE[s.rating]||''} ${esc(s.name)}</b><span class="sub">${esc(s.type)}</span></div>
+    <div>${tagsHtml(s)}${s.saleDays?`<span class="tag warn">セール: ${esc(s.saleDays)}</span>`:''}</div>
+    <div class="sub">${statLine(st)}</div>${n?`<div class="note sub">${esc(n.date)} ${esc(n.text)}</div>`:''}</div>`}).join(''):'<div class="empty">店舗がありません。「+ 店舗を追加」から登録してください。</div>'}`;
+}
+function vStore(s){
+  const st=storeStats(s.id),its=db.items.filter(i=>i.storeId===s.id).sort((a,b)=>b.date.localeCompare(a.date));
+  const cat={};its.forEach(i=>{const c=calc(i),k=i.category||'未分類';cat[k]=cat[k]||{n:0,real:0,exp:0};cat[k].n++;c.sold?cat[k].real+=c.profit:cat[k].exp+=c.profit});
+  const vis=db.visits.filter(v=>v.storeId===s.id).sort((a,b)=>b.date.localeCompare(a.date));
+  return`<button onclick="view.storeId=null;render()">← 店舗一覧</button>
+  <div class="card" style="margin-top:10px"><div class="row sp"><h2 style="margin:0">${RATE[s.rating]||''} ${esc(s.name)}</h2><button onclick="editStore('${s.id}')">編集</button></div>
+    <div class="sub">${esc(s.type)} ${s.hours?'・'+esc(s.hours):''} ${s.address?'・'+esc(s.address):''}</div>
+    <div>${tagsHtml(s)}${s.saleDays?`<span class="tag warn">セール: ${esc(s.saleDays)}</span>`:''}</div>
+    ${s.caution?`<div class="warn">⚠ ${esc(s.caution)}</div>`:''}
+    <div class="sub" style="margin-top:6px">${statLine(st)}・平均回転 ${st.turn==null?'—':Math.round(st.turn)+'日'}・在庫 ${st.stock}点(見込 ${yen(st.exp)})</div>
+    <div class="row" style="margin-top:10px"><button class="primary" onclick="editItem(null,'${s.id}')">+ 仕入れを記録</button><button onclick="addVisit('${s.id}')">訪問を記録</button><button onclick="addNote('${s.id}')">傾向メモ</button><button onclick="view={tab:'map',place:'${s.id}'};render()">${hasPos(s)?'地図の位置を直す':'地図で位置を指定'}</button></div></div>
+  <h2>傾向メモ</h2>${(s.notes||[]).length?s.notes.map(n=>`<div class="note"><span class="sub">${esc(n.date)} [${esc(n.kind)}]</span> <button class="sm" onclick="delNote('${s.id}','${n.id}')">×</button><br>${esc(n.text)}</div>`).join(''):'<div class="sub">まだメモがありません。日付付きで残すと「いつの情報か」が後で分かります。</div>'}
+  <h2>カテゴリ別の成績</h2>${Object.keys(cat).length?`<div class="tbl card"><table><tr><th>カテゴリ</th><th class="num">点数</th><th class="num">確定利益</th><th class="num">見込利益</th></tr>${Object.entries(cat).sort((a,b)=>b[1].real-a[1].real).map(([k,c])=>`<tr><td>${esc(k)}</td><td class="num">${c.n}</td><td class="num ${cls(c.real)}">${yen(c.real)}</td><td class="num">${yen(c.exp)}</td></tr>`).join('')}</table></div>`:'<div class="sub">仕入れ記録がありません。</div>'}
+  <h2>この店で仕入れた商品 (${its.length})</h2>${itemTable(its,false)}
+  <h2>訪問メモ</h2>${vis.length?vis.map(v=>`<div class="note"><span class="sub">${esc(v.date)}${v.minutes?' ・'+v.minutes+'分':''}</span> ${esc(v.memo)}</div>`).join(''):'<div class="sub">なし</div>'}`;
+}
+
+/* ---------- 仕入れ ---------- */
+function editItem(id,sid){
+  if(!db.stores.length){alert('先に店舗を登録してください');return}
+  const it=id?db.items.find(i=>i.id===id):{storeId:sid||''};
+  form(id?'仕入れを編集':'仕入れを記録',[
+    {name:'storeId',label:'店舗',type:'select',req:1,opts:db.stores.map(s=>[s.id,s.name])},
+    {name:'date',label:'仕入れ日',type:'date',def:today(),req:1},
+    {name:'name',label:'商品名',req:1,wide:1},
+    {name:'category',label:'カテゴリ',ph:'ゲーム / 家電…'},
+    {name:'jan',label:'JAN・型番'},
+    {name:'cost',label:'仕入れ値(1点)',type:'number',req:1},
+    {name:'qty',label:'数量',type:'number',def:1},
+    {name:'expected',label:'想定売値',type:'number'},
+    {name:'fee',label:'手数料%',type:'number',ph:'既定 '+db.settings.fee},
+    {name:'ship',label:'送料(1点)',type:'number',ph:'既定 '+db.settings.ship},
+    {name:'cond',label:'状態',type:'select',opts:[['新品','新品'],['中古','中古'],['ジャンク','ジャンク']]},
+    {name:'sold',label:'実売値(売れたら入力)',type:'number'},
+    {name:'soldDate',label:'売却日',type:'date'},
+    {name:'memo',label:'メモ(なぜ買ったか)',type:'textarea',wide:1}
+  ],it,o=>{if(o.sold!==''&&!o.soldDate)o.soldDate=today();if(id)Object.assign(it,o);else db.items.push({id:uid(),...o})},
+  id?()=>{db.items=db.items.filter(i=>i.id!==id)}:null);
+}
+function itemTable(its,showStore=true){
+  if(!its.length)return'<div class="empty">該当する仕入れ記録がありません。</div>';
+  return`<div class="tbl card"><table><tr><th>仕入れ日</th>${showStore?'<th>店舗</th>':''}<th>商品</th><th class="num">仕入</th><th class="num">売値</th><th class="num">利益</th><th class="num">ROI</th><th>状況</th></tr>
+  ${its.map(i=>{const c=calc(i),stale=!c.sold&&c.age>=db.settings.stale;return`<tr class="click" onclick="editItem('${i.id}')"><td>${esc(i.date)}</td>${showStore?`<td>${esc(store(i.storeId)?.name)}</td>`:''}<td>${esc(i.name)}${(+i.qty||1)>1?' ×'+i.qty:''}</td><td class="num">${yen(i.cost)}</td><td class="num">${c.sold?yen(i.sold):'<span class="sub">('+yen(i.expected||0)+')</span>'}</td><td class="num ${c.sold?cls(c.profit):'sub'}">${yen(c.profit)}</td><td class="num">${pct(c.roi)}</td><td>${c.sold?`<span class="good">売却</span> <span class="sub">${c.turn??'?'}日</span>`:`<span class="${stale?'bad':''}">在庫 ${c.age}日</span>`}</td></tr>`}).join('')}</table></div>`;
+}
+function vItems(){
+  const q=flt.q.toLowerCase();
+  const its=db.items.filter(i=>(!flt.store||i.storeId===flt.store)&&(!flt.status||(flt.status==='sold')===isSold(i))&&(!q||[i.name,i.category,i.jan,i.memo].join(' ').toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
+  let real=0,exp=0;its.forEach(i=>{const c=calc(i);c.sold?real+=c.profit:exp+=c.profit});
+  return`<div class="row sp"><h2>仕入れ記録 (${its.length})</h2><div class="row"><button onclick="csv()">CSV出力</button><button class="primary" onclick="editItem()">+ 仕入れを記録</button></div></div>
+  <div class="filters"><input placeholder="商品名・JAN・メモで検索" value="${esc(flt.q)}" onchange="flt.q=this.value;render()">
+  <select onchange="flt.store=this.value;render()"><option value="">全店舗</option>${db.stores.map(s=>`<option value="${s.id}" ${flt.store===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+  <select onchange="flt.status=this.value;render()"><option value="">全状況</option><option value="stock" ${flt.status==='stock'?'selected':''}>在庫</option><option value="sold" ${flt.status==='sold'?'selected':''}>売却済み</option></select></div>
+  <div class="sub" style="margin-bottom:8px">確定利益 <b class="${cls(real)}">${yen(real)}</b> ・ 在庫の見込利益 ${yen(exp)}(行をタップで編集・売却入力)</div>${itemTable(its)}`;
+}
+function csv(){
+  const h=['仕入れ日','店舗','商品名','カテゴリ','JAN','状態','仕入れ値','数量','想定売値','実売値','売却日','利益','メモ'];
+  const rows=db.items.map(i=>[i.date,store(i.storeId)?.name,i.name,i.category,i.jan,i.cond,i.cost,i.qty||1,i.expected,i.sold,i.soldDate,calc(i).profit,i.memo]);
+  dl('shiire.csv','﻿'+[h,...rows].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),'text/csv');
+}
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href)}
+
+/* ---------- ルート ---------- */
+function editRoute(id){
+  const r=id?db.routes.find(x=>x.id===id):{};
+  form(id?'ルートを編集':'ルートを作成',[{name:'name',label:'ルート名',req:1,wide:1,ph:'国道沿い 平日コース'},{name:'start',label:'出発地(空欄なら現在地)',wide:1},{name:'memo',label:'メモ',type:'textarea',wide:1}],r,
+    o=>{if(id){if(o.start!==r.start)delete r.startName;Object.assign(r,o)}else{const n={id:uid(),storeIds:[],...o};db.routes.push(n);view.routeId=n.id}},
+    id?()=>{db.routes=db.routes.filter(x=>x.id!==id);view.routeId=null}:null);
+}
+function rAdd(rid,sid){const r=db.routes.find(x=>x.id===rid);if(sid&&!r.storeIds.includes(sid))r.storeIds.push(sid);save();render()}
+function rMove(rid,i,d){const a=db.routes.find(x=>x.id===rid).storeIds,j=i+d;if(j<0||j>=a.length)return;[a[i],a[j]]=[a[j],a[i]];save();render()}
+function rDel(rid,i){db.routes.find(x=>x.id===rid).storeIds.splice(i,1);save();render()}
+function candidates(){
+  return db.stores.map(s=>({s,st:storeStats(s.id)})).filter(x=>x.st.since==null||x.st.since>=db.settings.revisit)
+    .sort((a,b)=>(b.st.perVisit??-1)-(a.st.perVisit??-1)||(+b.s.rating||0)-(+a.s.rating||0));
+}
+function rSuggest(rid){const r=db.routes.find(x=>x.id===rid);let n=0;candidates().forEach(({s})=>{if(n<5&&!r.storeIds.includes(s.id)){r.storeIds.push(s.id);n++}});save();render();if(!n)alert('追加できる再訪候補がありません')}
+function mapUrl(r){
+  const pts=r.storeIds.map(store).filter(Boolean).map(s=>hasPos(s)?s.lat+','+s.lng:(s.address||s.name));if(!pts.length)return'';
+  const p=new URLSearchParams({api:'1',travelmode:'driving',destination:pts[pts.length-1]});
+  if(r.start)p.set('origin',r.start);if(pts.length>1)p.set('waypoints',pts.slice(0,-1).join('|'));
+  return'https://www.google.com/maps/dir/?'+p;
+}
+function vRoutes(){
+  const r=view.routeId&&db.routes.find(x=>x.id===view.routeId);
+  if(!r)return`<div class="row sp"><h2>ルート (${db.routes.length})</h2><div class="row"><button onclick="go('map')">地図から自動作成</button><button class="primary" onclick="editRoute()">+ ルートを作成</button></div></div>
+    ${db.routes.length?db.routes.map(x=>`<div class="card" style="cursor:pointer" onclick="view.routeId='${x.id}';render()"><b>${esc(x.name)}</b><div class="sub">${x.storeIds.map(i=>esc(store(i)?.name)).join(' → ')||'店舗未設定'}</div></div>`).join(''):'<div class="empty">ルートがありません。よく回る順路を登録しておくと、当日はチェックリストとして使えます。</div>'}`;
+  const rest=db.stores.filter(s=>!r.storeIds.includes(s.id)),url=mapUrl(r),t=today();
+  return`<button onclick="view.routeId=null;render()">← ルート一覧</button>
+  <div class="card" style="margin-top:10px"><div class="row sp"><h2 style="margin:0">${esc(r.name)}</h2><button onclick="editRoute('${r.id}')">編集</button></div>
+    <div class="sub">出発: ${esc(r.startName||r.start||'現在地')}${r.memo?'・'+esc(r.memo):''}</div>
+    <div class="row" style="margin-top:10px">${url?`<a class="btn primary" target="_blank" rel="noopener" href="${esc(url)}">Googleマップで経路を開く</a>`:''}<button onclick="rSuggest('${r.id}')">再訪おすすめ店を追加</button><button onclick="rSort('${r.id}')">近い順に並べ替え</button><button onclick="mflt.route='${r.id}';mapPos=null;go('map')">地図で見る</button></div>
+    ${r.storeIds.length>10?'<div class="warn">Googleマップの経由地は最大9か所です。ルートを分割してください。</div>':''}
+    <div class="row" style="margin-top:10px"><select id="radd" style="flex:1;width:auto"><option value="">店舗を選んで追加…</option>${rest.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button onclick="rAdd('${r.id}',$('#radd').value)">追加</button></div></div>
+  ${r.storeIds.map((sid,i)=>{const s=store(sid);if(!s)return'';const st=storeStats(sid),n=(s.notes||[])[0],done=st.last===t;
+    return`<div class="card"><div class="row sp"><b>${i+1}. ${RATE[s.rating]||''} ${esc(s.name)} ${done?'<span class="good">✓ 本日訪問済み</span>':''}</b>
+      <span><button class="sm" onclick="rMove('${r.id}',${i},-1)">↑</button> <button class="sm" onclick="rMove('${r.id}',${i},1)">↓</button> <button class="sm danger" onclick="rDel('${r.id}',${i})">外す</button></span></div>
+      <div class="sub">${esc(s.hours)} ${s.saleDays?'・セール: '+esc(s.saleDays):''} ・1訪問あたり ${yen(st.perVisit)} ・空振り率 ${pct(st.miss)} ・最終 ${st.since==null?'未訪問':st.since+'日前'}</div>
+      <div>${tagsHtml(s)}</div>${s.caution?`<div class="warn">⚠ ${esc(s.caution)}</div>`:''}${n?`<div class="note sub">${esc(n.date)} ${esc(n.text)}</div>`:''}
+      <div class="row" style="margin-top:8px"><button class="primary sm" onclick="editItem(null,'${sid}')">+ 仕入れ</button><button class="sm" onclick="addVisit('${sid}')">訪問のみ記録</button><button class="sm" onclick="addNote('${sid}')">傾向メモ</button></div></div>`}).join('')||'<div class="empty">店舗を追加してください。</div>'}`;
+}
+
+/* ---------- 地図 ---------- */
+let map=null,mapPos=null,mflt={type:'',route:'',cand:true,brand:'',other:false};
+const hasPos=s=>!!s&&typeof s.lat==='number'&&typeof s.lng==='number';
+async function geocode(s,quiet){
+  if(s.address)try{
+    const j=await(await fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(s.address))).json();
+    if(j[0]){[s.lng,s.lat]=j[0].geometry.coordinates;save();return true}
+  }catch(e){}
+  if(!quiet)alert('住所から位置を特定できませんでした。「地図で指定」を使ってください。');return false;
+}
+function geoBtn(sid){geocode(store(sid)).then(ok=>{if(ok){mapPos=null;render()}})}
+function rSort(rid){
+  const r=db.routes.find(x=>x.id===rid),ss=r.storeIds.map(store).filter(Boolean);
+  if(ss.length<3)return;
+  if(ss.some(s=>!hasPos(s))){alert('位置が未設定の店舗があります。地図タブで位置を設定してください。');return}
+  const d=(a,b)=>Math.hypot(a.lat-b.lat,(a.lng-b.lng)*Math.cos(a.lat*Math.PI/180));
+  const out=[ss.shift()];
+  while(ss.length){const c=out[out.length-1];let k=0;ss.forEach((s,i)=>{if(d(c,s)<d(c,ss[k]))k=i});out.push(ss.splice(k,1)[0])}
+  r.storeIds=out.map(s=>s.id);save();render();
+}
+/* 未登録のチェーン店候補(OpenStreetMap の公開データから取得) */
+const CHAINS='ブックオフ|BOOK ?OFF|ハードオフ|HARD ?OFF|オフハウス|OFF ?HOUSE|ホビーオフ|モードオフ|ガレージオフ|セカンドストリート|2nd ?STREET|トレジャーファクトリー|トレファク|ピックアップ|ゲオ|古本市場|ふるいち|アクトツール|ツールオフ|TOOL ?OFF|工具買取|中古工具|ハンズクラフト|エコツール|工具男子|ツールズ匠|ツールパーク|リツール|買取王国|良品買館|ワットマン|愛品館|エコタウン|キングファミリー|リサイクルマート|創庫生活館|ジャングルジャングル';
+const EXCL=/駿河屋|まんだらけ|らしんばん|鑑定団|お宝|万代書店|マンガ倉庫|開放倉庫|ドキドキ冒険島|ブックマーケット|エコリング|キングラム/;
+const isBook=c=>c.kind==='本'&&!/ブックオフ|BOOK ?OFF|古本市場|ふるいち/i.test(c.name+' '+c.brand); // 書店・古書店は出さない(ブックオフと古本市場は残す) // 表示しないチェーン
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+const SHOPJ={hardware:'工具',doityourself:'工具',tools:'工具',trade:'工具',second_hand:'リユース',charity:'リユース',books:'本',electronics:'家電',clothes:'衣料',games:'ゲーム',video_games:'ゲーム',video:'ゲーム・映像',toys:'おもちゃ',hobby:'ホビー',anime:'ホビー',collector:'コレクター',musical_instrument:'楽器',computer:'PC',mobile_phone:'携帯',pawnbroker:'質・買取',furniture:'家具',outdoor:'アウトドア',sports:'スポーツ',jewelry:'貴金属',watches:'時計',camera:'カメラ',music:'CD・レコード'};
+/* 同梱の全国店舗データ chains.tsv(Overture Maps より作成) */
+let BASE=[],baseGrid=new Set(),candLayer=null,BRANDS=[];
+const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
+const CHRX=new RegExp(CHAINS,'i');
+fetch('chains.tsv').then(r=>r.ok?r.text():'').then(t=>{
+  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return{id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:'',src:'ov'}}).filter(c=>!EXCL.test(c.name+' '+c.brand));
+  const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
+  BRANDS=Object.entries(n).sort((a,b)=>b[1]-a[1]);
+  if(view.tab==='map')render();
+}).catch(()=>{});
+function allCands(){return BASE.concat((db.cands||[]).filter(c=>!baseGrid.has(gk(c.lat,c.lng))))}
+function candOk(c,hide,reg,pos){
+  const chain=c.src==='ov'?!!c.brand:CHRX.test(c.name+' '+c.brand);
+  if(mflt.brand?c.brand!==mflt.brand:(!chain&&!mflt.other))return false;
+  return!hide.has(c.id)&&!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&!pos.some(s=>Math.abs(s.lat-c.lat)<5e-4&&Math.abs(s.lng-c.lng)<5e-4);
+}
+function candsIn(b){
+  const hide=new Set(db.hide||[]),reg=new Set(db.stores.map(s=>s.osm).filter(Boolean)),pos=db.stores.filter(hasPos);
+  return allCands().filter(c=>b.contains([c.lat,c.lng])&&candOk(c,hide,reg,pos));
+}
+function pinHue(s){let h=0;for(const ch of s)h=(h*31+ch.codePointAt(0))%360;return h}
+function drawCands(){
+  if(!map||!candLayer)return;candLayer.clearLayers();const st=$('#cstat');if(!st)return;
+  if(!mflt.cand){st.textContent='';return}
+  if(!BASE.length&&!(db.cands||[]).length){st.textContent='店舗データを読み込み中、または chains.tsv が見つかりません。';return}
+  if(map.getZoom()<10){st.textContent='地図を拡大すると、未登録の店が表示されます。';return}
+  const list=candsIn(map.getBounds().pad(0.05));
+  list.slice(0,500).forEach(c=>L.marker([c.lat,c.lng],{icon:L.divIcon({className:'',html:`<div class="cpin" style="background:${c.brand?`hsl(${pinHue(c.brand)},65%,38%)`:'#64748b'}">${esc((c.brand||c.name)[0])}</div>`,iconSize:[22,22],iconAnchor:[11,11]})}).addTo(candLayer).bindPopup(()=>candPopup(c)));
+  st.textContent=`この範囲の未登録の店: ${list.length}件`+(list.length>500?'(多いため500件まで表示。拡大してください)':'');
+}
+async function findCands(){
+  if(!map)return;const st=$('#mstat');
+  if(map.getZoom()<10){st.textContent='範囲が広すぎます。もう少し拡大してから押してください。';return}
+  const b=map.getBounds(),bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(n=>n.toFixed(5)).join(',');
+  const q=`[out:json][timeout:25];(nwr["shop"="second_hand"](${bb});nwr["shop"]["second_hand"~"^(yes|only)$"](${bb});nwr["shop"]["name"~"${CHAINS}",i](${bb});nwr["shop"]["brand"~"${CHAINS}",i](${bb}););out center tags 600;`;
+  st.textContent='検索中…(混雑時は1分ほどかかります。一度取得した店は端末に保存されます)';
+  let j=null;
+  for(let round=0;round<3&&!j;round++){if(round)await new Promise(r=>setTimeout(r,8000));
+  for(const u of OVERPASS){if(j)break;try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),60000);const r=await fetch(u,{method:'POST',body:new URLSearchParams({data:q}),signal:ac.signal});clearTimeout(tm);if(r.ok){const d=await r.json();if(d.elements)j=d}}catch(e){}}}
+  if(!j||!j.elements){$('#mstat')&&($('#mstat').textContent='検索に失敗しました。混み合っている可能性があります。少し待ってもう一度お試しください。');return}
+  db.cands=db.cands||[];const ids=new Set(db.cands.map(c=>c.id));let n=0;
+  j.elements.forEach(e=>{
+    const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon,id=e.type+'/'+e.id;
+    let name=t['name:ja']||t.name||t.brand;if(lat==null||!name||ids.has(id))return;
+    if(t.branch&&!name.includes(t.branch))name+=' '+t.branch;
+    const addr=t['addr:full']||[t['addr:province'],t['addr:city'],t['addr:suburb'],t['addr:quarter'],t['addr:neighbourhood'],t['addr:block_number'],t['addr:housenumber']].filter(Boolean).join('');
+    db.cands.push({id,lat,lng,name,brand:t['brand:ja']||t.brand||'',kind:SHOPJ[t.shop]||'リユース',addr,hours:t.opening_hours||'',phone:t.phone||t['contact:phone']||'',web:t.website||t['contact:website']||''});n++;
+  });
+  save();mflt.cand=true;render();
+  $('#mstat')&&($('#mstat').textContent=`この範囲で${j.elements.length}件見つかりました(新規 ${n}件)。青い四角が未登録の候補店です。`);
+}
+function regCand(id){
+  const c=allCands().find(x=>x.id===id);if(!c)return;
+  const s=candToStore(c);save();view={tab:'stores',storeId:s.id};render();
+}
+function candToStore(c){
+  const s={id:uid(),osm:c.id,name:c.name,type:c.brand||c.kind,rating:'',address:c.addr,hours:c.hours,saleDays:'',tags:c.kind==='リユース'?'':c.kind.replace(/・/g,', '),caution:'',lat:c.lat,lng:c.lng,notes:[]};
+  db.stores.push(s);return s;
+}
+/* ---------- ルート自動作成 ---------- */
+function km(a,b){const r=Math.PI/180,x=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lng-a.lng)*r/2)**2;return 12742*Math.asin(Math.sqrt(x))}
+function autoRoute(){
+  if(!map)return;
+  if(map.getZoom()<9){alert('範囲が広すぎます。回りたい地域まで地図を拡大してください。');return}
+  const b=map.getBounds(),c=map.getCenter();
+  form('この範囲でルートを自動作成',[
+    {name:'name',label:'ルート名',req:1,wide:1,def:'自動ルート '+today().slice(5).replace('-','/')},
+    {name:'start',label:'出発地',type:'select',opts:[['center','地図の中心'],['here','現在地']]},
+    {name:'n',label:'回る店数(最大10)',type:'number',def:6,req:1},
+    {name:'pool',label:'対象(地図のチェーン絞り込みが反映されます)',type:'select',wide:1,opts:[['all','登録済みの店 + 未登録の店'],['reg','登録済みの店だけ'],['new','未登録の店だけ(新規開拓)']]}
+  ],{},o=>{buildRoute(o,b,{lat:c.lat,lng:c.lng})});
+}
+async function buildRoute(o,b,origin){
+  let here=false;
+  if(o.start==='here'){try{const p=await new Promise((ok,ng)=>navigator.geolocation.getCurrentPosition(ok,ng,{timeout:8000}));origin={lat:p.coords.latitude,lng:p.coords.longitude};here=true}catch(e){alert('現在地を取得できなかったため、地図の中心を出発地にします。')}}
+  const pool=[];
+  // 登録済み: 期待度・成績が良く、しばらく行っていない店ほど優先。最近行った店は後回し
+  if(o.pool!=='new')db.stores.filter(s=>hasPos(s)&&b.contains([s.lat,s.lng])&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
+    const st=storeStats(s.id),due=st.since==null||st.since>=db.settings.revisit;
+    pool.push({lat:s.lat,lng:s.lng,s,w:due?Math.max(.3,1+.25*((+s.rating||0)+2+(st.perVisit>0?2:st.perVisit<0?-2:0))):.3})});
+  if(o.pool!=='reg')candsIn(b).forEach(c=>pool.push({lat:c.lat,lng:c.lng,c,w:1}));
+  if(!pool.length){alert('この範囲に対象の店がありません。範囲や絞り込みを変えてください。');return}
+  const n=Math.min(10,Math.max(1,Math.round(+o.n||6)));let cur=origin,pick=[];
+  while(pick.length<n&&pool.length){let k=0,bv=1e9;pool.forEach((p,i)=>{const v=(km(cur,p)+.3)/p.w;if(v<bv){bv=v;k=i}});cur=pool.splice(k,1)[0];pick.push(cur)}
+  // 並び順を改善(交差をほどく)
+  const len=a=>a.reduce((t,p,i)=>t+km(i?a[i-1]:origin,p),0);
+  for(let imp=true;imp;){imp=false;for(let i=0;i<pick.length-1;i++)for(let j=i+1;j<pick.length;j++){const t=pick.slice(0,i).concat(pick.slice(i,j+1).reverse(),pick.slice(j+1));if(len(t)<len(pick)-1e-6){pick=t;imp=true}}}
+  const added=pick.filter(p=>p.c).length;
+  const r={id:uid(),name:o.name,start:here?'':origin.lat.toFixed(5)+','+origin.lng.toFixed(5),startName:here?'現在地':'地図の中心(作成時)',
+    memo:`自動作成・直線距離の合計 約${len(pick).toFixed(1)}km${added?`・新規登録 ${added}店`:''}`,storeIds:pick.map(p=>p.s?p.s.id:candToStore(p.c).id)};
+  db.routes.push(r);save();mflt.route=r.id;mapPos=null;view={tab:'routes',routeId:r.id};render();
+}
+function hideCand(id){(db.hide=db.hide||[]).push(id);save();render()}
+function candPopup(c){
+  const web=/^https?:\/\//.test(c.web)?c.web:'';
+  return`<b>${esc(c.name)}</b> <span class="tag">未登録</span><br><span class="sub">${esc(c.kind)}${c.brand?'・'+esc(c.brand):''}</span>
+    ${c.addr?`<br>${esc(c.addr)}`:''}${c.hours?`<br>営業: ${esc(c.hours)}`:''}${c.phone?`<br>TEL: ${esc(c.phone)}`:''}${web?`<br><a target="_blank" rel="noopener" href="${esc(web)}">公式サイト</a>`:''}
+    <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="regCand('${c.id}')">店舗として登録</button><a class="btn sm" style="padding:2px 8px;font-size:13px" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lng}">Googleマップ</a><button class="sm" onclick="hideCand('${c.id}')">非表示</button></div>
+    <div class="sub" style="margin-top:4px">出典: ${c.src==='ov'?'Overture Maps':'OpenStreetMap'}(閉店・移転の場合があります)</div>`;
+}
+function pinInfo(s,st){return{col:st.perVisit==null||!st.n?'#6b7280':st.perVisit>0?'#15803d':'#b91c1c',due:st.since==null||st.since>=db.settings.revisit}}
+function vMap(){
+  const types=[...new Set(db.stores.map(s=>s.type).filter(Boolean))],noPos=db.stores.filter(s=>!hasPos(s)),p=view.place&&store(view.place);
+  return`${p?`<div class="card warn">「${esc(p.name)}」の場所を地図上でタップしてください <button class="sm" onclick="view.place=null;render()">やめる</button></div>`:''}
+  <div class="filters"><select onchange="mflt.type=this.value;render()"><option value="">全業態</option>${types.map(t=>`<option ${mflt.type===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
+  <select onchange="mflt.route=this.value;mapPos=null;render()"><option value="">ルート表示なし</option>${db.routes.map(r=>`<option value="${r.id}" ${mflt.route===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+  <select onchange="mflt.brand=this.value;render()"><option value="">全チェーン</option>${BRANDS.map(([b,n])=>`<option value="${esc(b)}" ${mflt.brand===b?'selected':''}>${esc(b)} (${n})</option>`).join('')}</select>
+  <button onclick="locate()">現在地へ</button><button class="primary" onclick="autoRoute()">この範囲でルートを作る</button></div>
+  <div class="row sub" style="margin-bottom:6px;gap:14px">
+    <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" style="width:auto" ${mflt.cand?'checked':''} onchange="mflt.cand=this.checked;render()">未登録の店を表示</label>
+    <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" style="width:auto" ${mflt.other?'checked':''} onchange="mflt.other=this.checked;render()">チェーン以外のリユース店・古着店も</label>
+    <span id="cstat"></span></div>
+  ${typeof L==='undefined'?'<div class="card bad">地図を読み込めませんでした。インターネット接続を確認してください。</div>':'<div id="map"></div>'}
+  <div class="sub"><span class="dot" style="background:#15803d;margin-left:0"></span>稼げている<span class="dot" style="background:#b91c1c"></span>赤字<span class="dot" style="background:#6b7280"></span>実績なし<span class="dot" style="background:#fff;border:3px solid #f59e0b"></span>オレンジ枠＝${db.settings.revisit}日以上行っていない<span class="dot" style="background:#2563eb;border-radius:3px"></span>四角＝未登録の店(チェーンごとに色分け)</div>
+  <div class="row sub" style="margin-top:6px"><button class="sm" onclick="findCands()">載っていない店を別データでも探す(遅い)</button><span id="mstat">店舗データ: Overture Maps Foundation / OpenStreetMap</span></div>
+  ${noPos.length?`<h2>位置が未設定の店舗 (${noPos.length})</h2>`+noPos.map(s=>`<div class="card row sp"><span>${esc(s.name)} <span class="sub">${esc(s.address||'住所未入力')}</span></span><span>${s.address?`<button class="sm" onclick="geoBtn('${s.id}')">住所から取得</button> `:''}<button class="sm" onclick="view.place='${s.id}';render()">地図で指定</button></span></div>`).join(''):''}`;
+}
+function initMap(){
+  if(typeof L==='undefined')return;
+  map=L.map('map');
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+  const r=db.routes.find(x=>x.id===mflt.route),pts=[];
+  candLayer=L.layerGroup().addTo(map);map.on('moveend',drawCands);
+  db.stores.filter(s=>hasPos(s)&&(!mflt.type||s.type===mflt.type)).forEach(s=>{
+    const st=storeStats(s.id),pi=pinInfo(s,st),idx=r?r.storeIds.indexOf(s.id):-1,n=(s.notes||[])[0];
+    L.marker([s.lat,s.lng],{opacity:r&&idx<0?.45:1,icon:L.divIcon({className:'',html:`<div class="pin ${pi.due?'due':''}" style="background:${pi.col}">${idx>=0?idx+1:esc((s.name||'?')[0])}</div>`,iconSize:[30,30],iconAnchor:[15,15]})}).addTo(map)
+      .bindPopup(`<b>${RATE[s.rating]||''} ${esc(s.name)}</b><br><span class="sub">${esc(s.type)} ${esc(s.hours)}</span>${s.saleDays?`<br>セール: ${esc(s.saleDays)}`:''}
+        <br>1訪問あたり <b>${yen(st.perVisit)}</b>・空振り率 ${pct(st.miss)}<br>最終訪問 ${st.since==null?'なし':st.since+'日前'}・仕入れ ${st.n}件
+        ${n?`<div class="sub" style="margin-top:4px">${esc(n.date)} ${esc(n.text)}</div>`:''}
+        <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="editItem(null,'${s.id}')">+仕入れ</button><button class="sm" onclick="addVisit('${s.id}')">訪問</button><button class="sm" onclick="view={tab:'stores',storeId:'${s.id}'};render()">詳細</button><a class="btn sm" style="padding:2px 8px;font-size:13px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">ナビ</a></div>`);
+    if(!r||idx>=0)pts.push([s.lat,s.lng]);
+  });
+  if(r){const line=r.storeIds.map(store).filter(hasPos).map(s=>[s.lat,s.lng]);if(line.length>1)L.polyline(line,{color:'#0f766e',weight:4,dashArray:'6 8'}).addTo(map)}
+  if(mapPos)map.setView(mapPos.c,mapPos.z);else if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});else map.setView([35.68,139.76],11);
+  drawCands();
+  map.on('click',e=>{if(!view.place)return;const s=store(view.place);if(s){s.lat=e.latlng.lat;s.lng=e.latlng.lng;save()}view.place=null;render()});
+  map.on('locationfound',e=>L.circleMarker(e.latlng,{radius:8,color:'#2563eb',fillOpacity:.6}).addTo(map));
+  map.on('locationerror',()=>alert('現在地を取得できませんでした。位置情報の許可を確認してください。'));
+}
+function locate(){if(map)map.locate({setView:true,maxZoom:15})}
+
+/* ---------- ダッシュボード ---------- */
+function vDash(){
+  if(!db.stores.length)return`<div class="card empty">まだデータがありません。<br><br><button class="primary" onclick="editStore()">最初の店舗を登録</button> <button onclick="sample()">サンプルデータで試す</button></div>`;
+  const m=today().slice(0,7);let buy=0,real=0,stockN=0,stockV=0,allReal=0,soldInv=0;const stale=[];
+  db.items.forEach(i=>{const c=calc(i);if(i.date.startsWith(m))buy+=c.invest;
+    if(c.sold){allReal+=c.profit;soldInv+=c.invest;if((i.soldDate||'').startsWith(m))real+=c.profit}
+    else{stockN+=+i.qty||1;stockV+=c.invest;if(c.age>=db.settings.stale)stale.push(i)}});
+  const rank=db.stores.map(s=>({s,st:storeStats(s.id)})).sort((a,b)=>(b.st.perVisit??-1e9)-(a.st.perVisit??-1e9));
+  const cand=candidates().slice(0,6);
+  return`${backupWarn()}<div class="kpis">
+    <div class="card kpi"><span>今月の仕入額</span><b>${yen(buy)}</b></div>
+    <div class="card kpi"><span>今月の確定利益</span><b class="${cls(real)}">${yen(real)}</b></div>
+    <div class="card kpi"><span>在庫(原価)</span><b>${yen(stockV)}</b><span>${stockN}点</span></div>
+    <div class="card kpi"><span>累計ROI(売却分)</span><b>${pct(soldInv?allReal/soldInv:null)}</b></div></div>
+  <h2>そろそろ行くべき店(${db.settings.revisit}日以上空いた店を、稼げる順に)</h2>
+  ${cand.length?cand.map(({s,st})=>`<div class="card" style="cursor:pointer" onclick="view={tab:'stores',storeId:'${s.id}'};render()"><b>${RATE[s.rating]||''} ${esc(s.name)}</b> <span class="sub">${st.since==null?'未訪問':st.since+'日前'}・1訪問あたり ${yen(st.perVisit)}${s.saleDays?'・セール: '+esc(s.saleDays):''}</span></div>`).join(''):'<div class="sub">該当なし</div>'}
+  <h2>滞留在庫(${db.settings.stale}日以上)<span class="sub"> 値下げ・損切りの検討を</span></h2>${stale.length?itemTable(stale.sort((a,b)=>a.date.localeCompare(b.date))):'<div class="sub">なし</div>'}
+  <h2>店舗ランキング(1訪問あたり確定利益)</h2>
+  <div class="tbl card"><table><tr><th>店舗</th><th class="num">訪問</th><th class="num">空振り率</th><th class="num">確定利益</th><th class="num">/訪問</th><th class="num">ROI</th><th class="num">平均回転</th><th class="num">在庫</th></tr>
+  ${rank.map(({s,st})=>`<tr class="click" onclick="view={tab:'stores',storeId:'${s.id}'};render()"><td>${esc(s.name)}</td><td class="num">${st.visits}</td><td class="num">${pct(st.miss)}</td><td class="num ${cls(st.real)}">${yen(st.real)}</td><td class="num">${yen(st.perVisit)}</td><td class="num">${pct(st.roi)}</td><td class="num">${st.turn==null?'—':Math.round(st.turn)+'日'}</td><td class="num">${st.stock}</td></tr>`).join('')}</table></div>`;
+}
+
+/* ---------- 計算機 ---------- */
+function vCalc(){
+  const s=db.settings;
+  return`<h2>店頭用 利益計算機</h2><div class="card"><div class="grid2">
+    <div><label>売値(相場)</label><input id="cP" type="number" inputmode="decimal" oninput="calcUpd()"></div>
+    <div><label>仕入れ値(値札)</label><input id="cC" type="number" inputmode="decimal" oninput="calcUpd()"></div>
+    <div><label>手数料%</label><input id="cF" type="number" value="${s.fee}" oninput="calcUpd()"></div>
+    <div><label>送料</label><input id="cS" type="number" value="${s.ship}" oninput="calcUpd()"></div>
+    <div><label>目標ROI%(利益÷仕入れ値)</label><input id="cR" type="number" value="30" oninput="calcUpd()"></div></div>
+    <div id="cOut" style="margin-top:12px"></div></div>
+  <div class="sub">「仕入れ上限」は、目標ROIを満たす最大の仕入れ値です。値札がこれを超えていたら見送りの目安になります。</div>`;
+}
+function calcUpd(){
+  const v=id=>+$('#'+id).value||0,P=v('cP'),C=v('cC'),net=P*(1-v('cF')/100)-v('cS'),R=v('cR')/100;
+  if(!P){$('#cOut').innerHTML='<span class="sub">売値を入力してください</span>';return}
+  const max=net/(1+R),prof=net-C;
+  $('#cOut').innerHTML=`<div class="kpis"><div class="kpi"><span>手取り(手数料・送料後)</span><b>${yen(net)}</b></div>
+    <div class="kpi"><span>仕入れ上限(ROI ${Math.round(R*100)}%)</span><b>${yen(Math.max(0,Math.floor(max)))}</b></div>
+    <div class="kpi"><span>損益分岐</span><b>${yen(Math.max(0,net))}</b></div>
+    ${C?`<div class="kpi"><span>この値札だと</span><b class="${cls(prof)}">${yen(prof)} / ROI ${pct(prof/C)}</b><span class="${C<=max?'good':'bad'}">${C<=max?'◯ 目標クリア':'✕ 目標未達'}</span></div>`:''}</div>`;
+}
+
+/* ---------- 設定 ---------- */
+function vSet(){
+  const s=db.settings;
+  return`<h2>既定値</h2><div class="card"><div class="grid2">
+    <div><label>手数料%(既定)</label><input type="number" value="${s.fee}" onchange="setS('fee',this.value)"></div>
+    <div><label>送料(既定)</label><input type="number" value="${s.ship}" onchange="setS('ship',this.value)"></div>
+    <div><label>滞留とみなす日数</label><input type="number" value="${s.stale}" onchange="setS('stale',this.value)"></div>
+    <div><label>再訪を促す日数</label><input type="number" value="${s.revisit}" onchange="setS('revisit',this.value)"></div></div></div>
+  <h2>データ</h2><div class="card"><div class="sub">データはこのブラウザ内だけに保存されます。ブラウザのデータ消去で消えるので、定期的にバックアップしてください。</div>
+    <div class="row" style="margin-top:10px"><button class="primary" onclick="backup()">バックアップ(JSON)</button>
+    <button onclick="$('#imp').click()">復元</button><input id="imp" type="file" accept=".json" hidden onchange="imp(this)">
+    <button onclick="sample()">サンプルデータを入れる</button><button class="danger" onclick="if(confirm('全データを消去します。元に戻せません。よろしいですか?')){db=blank();save();render()}">全消去</button></div></div>`;
+}
+async function backup(){
+  const name='shiire-backup-'+today()+'.json';
+  db.settings.lastBackup=today();save();const text=JSON.stringify(db);
+  try{const f=new File([text],name,{type:'application/json'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});render();return}
+  }catch(e){if(e.name==='AbortError'){render();return}}
+  dl(name,text,'application/json');render();
+}
+function backupWarn(){
+  const b=db.settings.lastBackup,n=b?days(b,today()):null;
+  if(!db.items.length||(n!=null&&n<14))return'';
+  return`<div class="card warn">⚠ ${b?n+'日間バックアップしていません。':'まだ一度もバックアップしていません。'}データはこの端末の中だけにあります。 <button class="sm" onclick="backup()">今すぐバックアップ</button></div>`;
+}
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+function setS(k,v){db.settings[k]=+v||0;save()}
+function imp(el){const f=el.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!d.stores)throw 0;if(confirm('現在のデータを置き換えます。よろしいですか?')){db=Object.assign(blank(),d);save();render()}}catch(e){alert('読み込めないファイルです')}})}
+function sample(){
+  if(db.stores.length&&!confirm('現在のデータにサンプルを追加します。よろしいですか?'))return;
+  const ago=n=>{const d=new Date(Date.now()-n*864e5);return d.toISOString().slice(0,10)},a=uid(),b=uid(),c=uid();
+  db.stores.push({id:a,name:'リユース館 駅前店(サンプル)',type:'リサイクル店',rating:'3',lat:35.681,lng:139.767,address:'',hours:'10:00-20:00',saleDays:'毎月20日',tags:'ゲーム, おもちゃ',caution:'駐車場2時間まで',notes:[{id:uid(),date:ago(12),kind:'値付け',text:'ゲーム周辺機器は相場より安め。箱なしは特に狙い目。'}]},
+    {id:b,name:'家電アウトレット 国道店(サンプル)',type:'家電量販',rating:'2',lat:35.705,lng:139.805,address:'',hours:'10:00-21:00',saleDays:'月末 展示品処分',tags:'家電, PC周辺',caution:'',notes:[]},
+    {id:c,name:'ホビー倉庫 郊外店(サンプル)',type:'ホビー',rating:'1',lat:35.66,lng:139.7,address:'',hours:'11:00-19:00',saleDays:'',tags:'フィギュア',caution:'',notes:[]});
+  db.items.push({id:uid(),storeId:a,date:ago(75),name:'ワイヤレスコントローラー',category:'ゲーム',cost:1800,qty:1,expected:4200,sold:4000,soldDate:ago(60),cond:'中古',fee:'',ship:'',jan:'',memo:''},
+    {id:uid(),storeId:a,date:ago(40),name:'ブロック玩具 大箱',category:'おもちゃ',cost:2500,qty:1,expected:5500,sold:5800,soldDate:ago(22),cond:'中古',fee:'',ship:800,jan:'',memo:''},
+    {id:uid(),storeId:b,date:ago(70),name:'展示品 ヘッドホン',category:'家電',cost:6000,qty:1,expected:9800,sold:'',soldDate:'',cond:'新品',fee:'',ship:700,jan:'',memo:'型落ちで相場下落中'},
+    {id:uid(),storeId:b,date:ago(35),name:'USBハブ',category:'PC周辺',cost:900,qty:3,expected:1980,sold:1900,soldDate:ago(20),cond:'新品',fee:'',ship:200,jan:'',memo:''},
+    {id:uid(),storeId:c,date:ago(50),name:'フィギュア(箱傷み)',category:'フィギュア',cost:3200,qty:1,expected:4500,sold:3300,soldDate:ago(10),cond:'中古',fee:'',ship:900,jan:'',memo:''});
+  db.visits.push({id:uid(),storeId:c,date:ago(33),minutes:40,memo:'何もなし'},{id:uid(),storeId:c,date:ago(45),minutes:30,memo:'値上がり傾向'},{id:uid(),storeId:a,date:ago(12),minutes:25,memo:'棚替え直後'});
+  save();render();
+}
+
+/* ---------- 画面切替 ---------- */
+const TABS=[['dash','ホーム'],['map','地図'],['stores','店舗'],['items','仕入れ'],['routes','ルート'],['calc','計算機'],['set','設定']];
+const V={dash:vDash,map:vMap,stores:vStores,items:vItems,routes:vRoutes,calc:vCalc,set:vSet};
+function go(t){view={tab:t};flt.q='';render()}
+function render(){
+  $('#nav').innerHTML=TABS.map(([k,l])=>`<button class="${view.tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
+  if(map){mapPos={c:map.getCenter(),z:map.getZoom()};map.remove();map=null}
+  $('#main').innerHTML=V[view.tab]();if(view.tab==='calc')calcUpd();if(view.tab==='map')initMap();
+}
+render();
+</script>
+</body>
+</html>
