@@ -440,7 +440,7 @@ function rSort(rid){
   r.storeIds=out.map(s=>s.id);save();render();
 }
 /* 未登録のチェーン店候補(OpenStreetMap の公開データから取得) */
-const CHAINS='ブックオフ|BOOK ?OFF|ハードオフ|HARD ?OFF|オフハウス|OFF ?HOUSE|ホビーオフ|モードオフ|ガレージオフ|セカンドストリート|2nd ?STREET|トレジャーファクトリー|トレファク|ピックアップ|ゲオ|古本市場|ふるいち|アクトツール|ツールオフ|TOOL ?OFF|工具買取|中古工具|ハンズクラフト|エコツール|工具男子|ツールズ匠|ツールパーク|リツール|買取王国|良品買館|ワットマン|愛品館|エコタウン|キングファミリー|リサイクルマート|創庫生活館|ジャングルジャングル';
+const CHAINS='ブックオフ|BOOK ?OFF|ハードオフ|HARD ?OFF|オフハウス|OFF ?HOUSE|ホビーオフ|モードオフ|ガレージオフ|セカンドストリート|2nd ?STREET|トレジャーファクトリー|トレファク|ワンダーレックス|ピックアップ|ゲオ|古本市場|ふるいち|アクトツール|ツールオフ|TOOL ?OFF|工具買取|中古工具|ハンズクラフト|エコツール|工具男子|ツールズ匠|ツールパーク|リツール|買取王国|良品買館|ワットマン|愛品館|エコタウン|キングファミリー|リサイクルマート|創庫生活館|ジャングルジャングル';
 const EXCL=/駿河屋|まんだらけ|らしんばん|鑑定団|お宝|万代書店|マンガ倉庫|開放倉庫|ドキドキ冒険島|ブックマーケット|エコリング|キングラム/;
 const isBook=c=>c.kind==='本'&&!/ブックオフ|BOOK ?OFF|古本市場|ふるいち/i.test(c.name+' '+c.brand); // 書店・古書店は出さない(ブックオフと古本市場は残す) // 表示しないチェーン
 const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
@@ -449,8 +449,8 @@ const SHOPJ={hardware:'工具',doityourself:'工具',tools:'工具',trade:'工�
 let BASE=[],baseGrid=new Set(),candLayer=null,BRANDS=[],pendM=null;
 const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
 const CHRX=new RegExp(CHAINS,'i');
-fetch('chains.tsv?v=2').then(r=>r.ok?r.text():'').then(t=>{
-  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return{id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:'',src:'ov'}}).filter(c=>!EXCL.test(c.name+' '+c.brand));
+fetch('chains.tsv?v=4').then(r=>r.ok?r.text():'').then(t=>{
+  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return{id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',src:'ov',off:a[0].startsWith('of')}}).filter(c=>!EXCL.test(c.name+' '+c.brand));
   const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
   BRANDS=Object.entries(n).sort((a,b)=>b[1]-a[1]);
   if(view.tab==='map')render();
@@ -480,7 +480,7 @@ const BSTYLE=[
   [/セカンドストリート|2nd ?STREET/i,'2nd','#111111','#fff'],[/トレジャーファクトリー|トレファク/,'TF','#ef7d00','#fff'],
   [/古本市場|ふるいち/,'古市','#d7000f','#fff'],[/ピックアップ/,'PU','#0a8f5b','#fff'],
   [/アクトツール/,'ACT','#c8102e','#fff'],[/ツールオフ|TOOL ?OFF/i,'TO','#0057b8','#ffe600'],[/工具|ツール|ハンズクラフト/,'工具','#4b5563','#fff'],
-  [/買取王国/,'王国','#b91c1c','#fff'],[/良品買館/,'良品','#0e7490','#fff'],[/ワットマン/,'WM','#005bac','#fff'],[/リサイクルマート/,'RM','#2e8b57','#fff'],
+  [/ワンダーレックス|wonder ?rex/i,'WR','#e60012','#fff'],[/買取王国/,'王国','#b91c1c','#fff'],[/良品買館/,'良品','#0e7490','#fff'],[/ワットマン/,'WM','#005bac','#fff'],[/リサイクルマート/,'RM','#2e8b57','#fff'],
   [/キングファミリー/,'KF','#7b2d8e','#fff'],[/創庫生活館/,'創庫','#b45309','#fff'],[/^ゲオ|^GEO/i,'GEO','#003f98','#ffe100'],
 ];
 function bstyle(brand,name){
@@ -622,7 +622,7 @@ function candPopup(c){
   return`<b>${esc(c.name)}</b> <span class="tag">未登録</span><br><span class="sub">${esc(c.kind)}${c.brand?'・'+esc(c.brand):''}</span>
     ${c.addr?`<br>${esc(c.addr)}`:''}${c.hours?`<br>営業: ${esc(c.hours)}`:''}${c.phone?`<br>TEL: ${esc(c.phone)}`:''}${web?`<br><a target="_blank" rel="noopener" href="${esc(web)}">公式サイト</a>`:''}
     <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="regCand('${c.id}')">店舗として登録</button><button class="sm" onclick="candRoute('${c.id}')">ルートに追加</button><button class="sm" onclick="autoRoute(startOfCand('${c.id}'))">ここから自動ルート</button><a class="btn sm" style="padding:2px 8px;font-size:13px" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lng}">Googleマップ</a><button class="sm" onclick="appCand('${c.id}',${isApp(c)?0:1})">${isApp(c)?'アパレル中心ではない':'アパレル中心'}</button><button class="sm" onclick="hideCand('${c.id}')">非表示</button></div>
-    <div class="sub" style="margin-top:4px">出典: ${c.src==='ov'?'Overture Maps':'OpenStreetMap'}(閉店・移転の場合があります)</div>`;
+    <div class="sub" style="margin-top:4px">${c.off?'出典: 各社公式サイトの店舗一覧(位置は住所からの推定で、少しずれることがあります)':`出典: ${c.src==='ov'?'Overture Maps':'OpenStreetMap'}(閉店・移転の場合があります)`}</div>`;
 }
 /* 地図の検索 */
 function mapResults(){
@@ -673,7 +673,7 @@ function vMap(){
     ${(th=>[...RANKS.map((r,i)=>[rankCol(r),r[0]+' '+(i<5?yenS(th[i])+'以上':'それ未満')]),['#9ca3af','薄い灰＝実績なし']])(rankTh()).map(([c,t])=>`<span class="lg"><b style="width:16px;height:16px;border-radius:50%;background:#64748b;border:3px solid ${c}"></b>${t}</span>`).join('')}
     <span class="lg">!＝${db.settings.revisit}日以上行っていない</span>
     <span class="lg"><b style="width:20px;height:13px;border-radius:4px;background:#f7a600"></b>四角＝未登録(チェーンの色と略称)</span></div>
-  <div class="row sub" style="margin-top:6px"><button class="sm" onclick="findCands()">載っていない店を別データでも探す(遅い)</button><span id="mstat">店舗データ: Overture Maps Foundation / OpenStreetMap</span></div>
+  <div class="row sub" style="margin-top:6px"><button class="sm" onclick="findCands()">載っていない店を別データでも探す(遅い)</button><span id="mstat">店舗データ: 各社公式サイトの店舗一覧 / Overture Maps Foundation / OpenStreetMap</span></div>
   ${noPos.length?`<h2>位置が未設定の店舗 (${noPos.length})</h2>`+noPos.map(s=>`<div class="card row sp"><span>${esc(s.name)} <span class="sub">${esc(s.address||'住所未入力')}</span></span><span>${s.address?`<button class="sm" onclick="geoBtn('${s.id}')">住所から取得</button> `:''}<button class="sm" onclick="view.place='${s.id}';render()">地図で指定</button></span></div>`).join(''):''}`;
 }
 function initMap(){
