@@ -522,12 +522,23 @@ let BASE=[],baseGrid=new Set(),candLayer=null,BRANDS=[],pendM=null;
 const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
 const CHRX=new RegExp(CHAINS,'i');
 fetch('chains.tsv?v=4').then(r=>r.ok?r.text():'').then(t=>{
-  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return{id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',src:'ov',off:a[0].startsWith('of')}}).filter(c=>!EXCL.test(c.name+' '+c.brand));
+  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return boFix({id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',src:'ov',off:a[0].startsWith('of')})}).filter(c=>!EXCL.test(c.name+' '+c.brand));
   const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
   BRANDS=Object.entries(n).sort((a,b)=>b[1]-a[1]);
   if(view.tab==='map')render();
 }).catch(()=>{});
-function allCands(){return BASE.concat((db.cands||[]).filter(c=>!baseGrid.has(gk(c.lat,c.lng))))}
+/* ブックオフは3業態(通常・プラス・スーパーバザー)を別チェーンとして扱う。店名から見分ける */
+const BO='ブックオフ',BOP='ブックオフプラス',BOS='ブックオフスーパーバザー';
+const boKind=n=>/SUPER\s*BAZ|スーパー\s*バザー/i.test(n||'')?BOS:/(BOOK\s*OFF|ブック・?オフ)\s*(PLUS|プラス)/i.test(n||'')?BOP:'';
+function boFix(c){if(c.brand===BO||c.brand===BOP||c.brand===BOS)c.brand=boKind(c.name)||BO;return c}
+// 店名にチェーン名が入っているか(「ブックオフ」はプラス・スーパーバザーの店名には当てない)
+const nameHit=(n,x)=>{const k=boKind(n);return k?k===x:(n||'').includes(x)};
+function boMigrate(){let ch=0;db.stores.forEach(s=>{if(s.type===BO){const k=boKind(s.name);if(k){s.type=k;ch++}}});
+  // 分ける前に自動ルートで「ブックオフ」を選んでいた人は、3業態とも選んだ状態から始める
+  const st=db.settings;if(!st.boSplit){st.boSplit=1;ch++;if((st.rb||[]).includes(BO))st.rb=[...new Set([...st.rb,BOP,BOS])]}
+  if(ch)save()}
+boMigrate();
+function allCands(){return BASE.concat((db.cands||[]).filter(c=>!baseGrid.has(gk(c.lat,c.lng))).map(boFix))}
 function candOk(c,hide,reg,pos){
   const chain=c.src==='ov'?!!c.brand:CHRX.test(c.name+' '+c.brand);
   if(mflt.brand?c.brand!==mflt.brand:(!chain&&!mflt.other))return false;
@@ -535,7 +546,7 @@ function candOk(c,hide,reg,pos){
   return!hide.has(c.id)&&!reg.has(c.id)&&!EXCL.test(c.name+' '+c.brand)&&!isBook(c)&&!pos.some(s=>Math.abs(s.lat-c.lat)<5e-4&&Math.abs(s.lng-c.lng)<5e-4&&sameChain(s,c));
 }
 // すぐ近くの登録済みの店と「同じ店」とみなすか。別チェーンの併設店(ハードオフとオフハウスなど)は別の店として残す
-function sameChain(s,c){const t=c.brand||c.name||'',u=s.name+' '+(s.type||''),x=BSTYLE.find(b=>b[0].test(t));return x?x[0].test(u):!c.brand||u.includes(c.brand)}
+function sameChain(s,c){const t=(c.brand||c.name||'').replace(/^ブックオフ(プラス|スーパーバザー)$/,BO),u=s.name+' '+(s.type||''),x=BSTYLE.find(b=>b[0].test(t));return x?x[0].test(u):!c.brand||u.includes(c.brand)}
 // アパレル中心の店: 公式サイトの店舗タイプ(同梱データの種別)か、自分で付けた印
 const isApp=c=>c.kind==='アパレル中心'?!(db.appOff||[]).includes(c.id):(db.app||[]).includes(c.id);
 function appCand(id,on){const c=allCands().find(x=>x.id===id);if(!c)return;const off=c.kind==='アパレル中心';
@@ -550,6 +561,7 @@ function pinHue(s){let h=0;for(const ch of s)h=(h*31+ch.codePointAt(0))%360;retu
 /* チェーンごとの色と略称(色は各社のイメージに近づけた近似。ロゴ画像は使わない) */
 const BSTYLE=[
   [/ホビーオフ/,'ホビO','#e8380d','#fff'],[/モードオフ/,'モドO','#3b2a5a','#fff'],[/ガレージオフ/,'ガレO','#5b6770','#fff'],
+  [/ブックオフスーパーバザー|SUPER ?BAZ/i,'BSB','#0b2f8f','#ffd200'],[/ブックオフプラス|BOOK ?OFF ?PLUS/i,'BO+','#f7a600','#c8102e'],
   [/ブックオフ|BOOK ?OFF/i,'BO','#f7a600','#0b2f8f'],[/ハードオフ|HARD ?OFF/i,'HO','#0057b8','#ffe600'],[/オフハウス|OFF ?HOUSE/i,'OH','#00953b','#fff'],
   [/セカンドストリート|2nd ?STREET/i,'2nd','#111111','#fff'],[/トレジャーファクトリー|トレファク/,'TF','#ef7d00','#fff'],
   [/古本市場|ふるいち/,'古市','#d7000f','#fff'],[/ピックアップ/,'PU','#0a8f5b','#fff'],
@@ -665,7 +677,7 @@ async function buildRoute(o,b,origin,st){
   // 入力画面が閉じ終わってから続ける(すぐ続けると、候補の画面が入力画面と一緒に閉じてしまう)
   await new Promise(r=>setTimeout(r,0));
   let here=false;
-  const BS=new Set(o.brands||[]),bOk=(brand,name)=>!BS.size||BS.has(brand)||[...BS].some(x=>(name||'').includes(x));
+  const BS=new Set(o.brands||[]),bOk=(brand,name)=>!BS.size||BS.has(brand)||(![BO,BOP,BOS].includes(brand)&&[...BS].some(x=>nameHit(name,x)));
   db.settings.rb=[...BS];save();
   if(!st&&(o.stext||'').trim()){st=await findStart(o.stext,origin);if(!st){toast(`「${o.stext}」に当たる店や地名が見つかりませんでした。ルートは作成していません。`);return}}
   if(st){origin={lat:st.lat,lng:st.lng};if(b&&!b.contains([st.lat,st.lng])){const h=(b.getNorth()-b.getSouth())/2,w=(b.getEast()-b.getWest())/2;b=L.latLngBounds([st.lat-h,st.lng-w],[st.lat+h,st.lng+w])}}
@@ -760,7 +772,7 @@ function routeTap(sid){
 function candRoute(cid){const c=allCands().find(x=>x.id===cid);if(!c)return;const s=candToStore(c);save();routeTap(s.id)}
 function pinInfo(s,st){return{col:st.perVisit==null||!st.n?'#6b7280':st.perVisit>0?'#15803d':'#b91c1c',due:st.since==null||st.since>=db.settings.revisit}}
 // チェーンの絞り込みは、未登録の店だけでなく登録済みの店にも効かせる
-const brandHit=s=>!mflt.brand||s.type===mflt.brand||(s.name||'').includes(mflt.brand);
+const brandHit=s=>!mflt.brand||s.type===mflt.brand||(![BO,BOP,BOS].includes(s.type)&&nameHit(s.name,mflt.brand));
 function vMap(){
   const types=[...new Set(db.stores.map(s=>s.type).filter(Boolean))],noPos=db.stores.filter(s=>!hasPos(s)),p=view.place&&store(view.place),er=db.routes.find(r=>r.id===mflt.route);
   return`${p?`<div class="card warn">「${esc(p.name)}」の場所を地図上でタップしてください <button class="sm" onclick="view.place=null;render()">やめる</button></div>`:''}
@@ -892,7 +904,7 @@ function backupWarn(){
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 function setS(k,v){db.settings[k]=+v||0;save()}
-function imp(el){const f=el.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!d.stores)throw 0;if(confirm('現在のデータを置き換えます。よろしいですか?')){const ph=d.photos;delete d.photos;db=Object.assign(blank(),d);save();render();if(ph&&ph.length)restorePhotos(ph)}}catch(e){toast('読み込めないファイルです')}})}
+function imp(el){const f=el.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!d.stores)throw 0;if(confirm('現在のデータを置き換えます。よろしいですか?')){const ph=d.photos;delete d.photos;db=Object.assign(blank(),d);boMigrate();save();render();if(ph&&ph.length)restorePhotos(ph)}}catch(e){toast('読み込めないファイルです')}})}
 function sample(){
   if(db.stores.length&&!confirm('現在のデータにサンプルを追加します。よろしいですか?'))return;
   const ago=n=>{const d=new Date(Date.now()-n*864e5);return d.toISOString().slice(0,10)},a=uid(),b=uid(),c=uid();
