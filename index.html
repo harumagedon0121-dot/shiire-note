@@ -86,7 +86,8 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <main id="main"></main>
 <dialog id="dlg"></dialog>
 <div id="toast"></div>
-<input id="pfile" type="file" accept="image/*" multiple hidden onchange="onPhotoFiles(this.files)">
+<input id="cfile" type="file" accept=".csv,.tsv,.txt,text/csv,text/comma-separated-values,text/plain" hidden onchange="csvIn(this.files[0]);this.value=''">
+<input id="pfile"type="file" accept="image/*" multiple hidden onchange="onPhotoFiles(this.files)">
 <button id="fab" class="primary" onclick="editItem()">＋ 仕入れ</button>
 <script>
 const KEY='shiire-note-v1';
@@ -345,7 +346,7 @@ function vItems(){
   const q=flt.q.toLowerCase();
   const its=db.items.filter(i=>(!flt.store||i.storeId===flt.store)&&(!flt.status||(flt.status==='sold')===isSold(i))&&(!q||[i.name,i.category,i.jan,i.memo].join(' ').toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
   let real=0,exp=0;its.forEach(i=>{const c=calc(i);c.sold?real+=c.profit:exp+=c.profit});
-  return`<div class="row sp"><h2>仕入れ記録 (${its.length})</h2><div class="row"><button onclick="view.isel=view.isel?null:new Set();render()">${view.isel?'選択をやめる':'まとめて売却'}</button><button onclick="csv()">CSV出力</button><button class="primary" onclick="editItem()">+ 仕入れを記録</button></div></div>
+  return`<div class="row sp"><h2>仕入れ記録 (${its.length})</h2><div class="row"><button onclick="view.isel=view.isel?null:new Set();render()">${view.isel?'選択をやめる':'まとめて売却'}</button><button onclick="csv()">CSV出力</button><button onclick="$('#cfile').click()">CSV取り込み</button><button class="primary" onclick="editItem()">+ 仕入れを記録</button></div></div>
   <div class="filters"><input placeholder="商品名・JAN・メモで検索" value="${esc(flt.q)}" onchange="flt.q=this.value;render()">
   <select onchange="flt.store=this.value;render()"><option value="">全店舗</option>${db.stores.map(s=>`<option value="${s.id}" ${flt.store===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
   <select onchange="flt.status=this.value;render()"><option value="">全状況</option><option value="stock" ${flt.status==='stock'?'selected':''}>在庫</option><option value="sold" ${flt.status==='sold'?'selected':''}>売却済み</option></select></div>
@@ -386,6 +387,127 @@ function csv(){
   dl('shiire.csv','﻿'+[h,...rows].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),'text/csv');
 }
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href)}
+
+/* ---------- せどりスト等のCSV取り込み(メモ欄の店名から店舗をあいまいに特定) ---------- */
+const CSVF=[['name','商品名',/商品名|タイトル|品名|title|name/i],['cost','仕入れ値',/仕入|原価|cost|purchase/i],['shop','仕入先・店舗の列',/仕入先|仕入れ先|店舗|店名|shop|store/i],['memo','メモ(店名を書いた列)',/メモ|備考|memo|note|comment/i],
+  ['date','仕入れ日',/日付|仕入日|仕入れ日|登録日|日時|date/i],['qty','数量',/数量|個数|qty|quantity/i],['expected','想定売値',/出品価格|販売価格|売価|想定|予定|価格|price/i],['jan','JAN・ASIN',/jan|ean|asin|isbn/i],['cond','状態',/コンディション(?!説明)|状態|condition/i],['category','カテゴリ',/カテゴリ|category/i]];
+const CHN=['ブックオフスーパーバザー','ブックオフプラス','ブックオフ','ハードオフ','オフハウス','ホビーオフ','モードオフ','ガレージオフ','ツールオフ','セカンドストリート','トレジャーファクトリー','ワンダーレックス','古本市場','買取王国','良品買館','ワットマン','リサイクルマート','キングファミリー','創庫生活館','アクトツール','ピックアップ','ゲオ'];
+// 表記ゆれをそろえる: 全角半角・ひらがな/カタカナ・英字表記・よくある略称
+function nz(s){
+  s=(s||'').normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96));
+  [[/book\s*-?off/g,'ブックオフ'],[/hard\s*-?off/g,'ハードオフ'],[/off\s*-?house/g,'オフハウス'],[/hobby\s*-?off/g,'ホビーオフ'],[/mode\s*-?off/g,'モードオフ'],[/garage\s*-?off/g,'ガレージオフ'],[/tool\s*-?off/g,'ツールオフ'],
+   [/super\s*baz+a+r/g,'スーパーバザー'],[/plus/g,'プラス'],[/2nd\s*street|セカスト|セカンドスト(?!リート)|\b2nd\b/g,'セカンドストリート'],[/treasure\s*factory|トレファク/g,'トレジャーファクトリー'],[/wonder\s*rex|ワンレク/g,'ワンダーレックス'],
+   [/ブック・オフ|ブクオフ|ブッコフ/g,'ブックオフ'],[/ハドオフ|ハドフ/g,'ハードオフ'],[/オフハ(?!ウス)/g,'オフハウス'],[/ホビオフ/g,'ホビーオフ'],[/\bgeo\b/g,'ゲオ'],[/フルイチ/g,'古本市場'],
+   [/\bbsb\b/g,'ブックオフスーパーバザー'],[/\bbo\b/g,'ブックオフ'],[/\bho\b/g,'ハードオフ'],[/\boh\b/g,'オフハウス'],[/\btf\b/g,'トレジャーファクトリー'],[/\bwr\b/g,'ワンダーレックス']].forEach(([a,b])=>s=s.replace(a,b));
+  return s.replace(/[\s・,、。.\-_\/()「」\[\]【】:;!?]/g,'');
+}
+const grams=s=>s.length<2?(s?[s]:[]):Array.from({length:s.length-1},(_,i)=>s.slice(i,i+2));
+const gHit=(g,t)=>g.length?g.filter(x=>t.includes(x)).length/g.length:0;
+// 文字列からチェーン名と、それ以外(地名など)を取り出す。チェーン名の打ち間違いも7割合っていれば拾う
+function chainOf(n){let ch=CHN.find(c=>n.includes(c))||'';if(!ch){const f=CHN.map(c=>[gHit(grams(c),n),c]).sort((a,b)=>b[0]-a[0])[0];if(f[0]>=.7&&f[1].length>2)ch=f[1]}
+  let rest=n;CHN.forEach(c=>rest=rest.split(c).join(''));return{ch,rest}}
+const boFam=c=>c.startsWith('ブックオフ');
+function mkTarget(name,type){const n=nz(name),a=chainOf(n);let ch=a.ch||chainOf(nz(type||'')).ch;return{ch,loc:a.rest.replace(/店$/,'')}}
+function matchScore(m,t){ // m:{n,ch,rest} メモ側, t:{ch,loc} 店側 → 0〜1
+  const cs=m.ch&&t.ch?(m.ch===t.ch?1:boFam(m.ch)&&boFam(t.ch)?.6:0):.3;
+  let ls;if(!t.loc)ls=m.ch&&m.ch===t.ch?.6:0;else{const g=grams(t.loc),r=gHit(g,m.rest),mg=grams(m.rest.replace(/店$/,'')),c=gHit(mg,t.loc);ls=.75*Math.max(r,c)+.25*Math.min(r,c)} // メモは正式名より短く書くことも、余計な言葉が付くこともあるので、合っている側を重く見る
+  const s=.4*cs+.6*ls;return m.ch&&t.ch&&cs===0?s*.5:s;
+}
+let ci=null,ciPool=null;
+function parseCsv(t){
+  const first=t.split(/\r?\n/)[0]||'',dl=(first.split('\t').length>first.split(',').length)?'\t':',';
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===dl){row.push(f);f=''}else if(c==='\n'){row.push(f);rows.push(row);row=[];f=''}else if(c!=='\r')f+=c}
+  if(f!==''||row.length){row.push(f);rows.push(row)}
+  return rows.filter(r=>r.some(x=>x.trim()!==''));
+}
+function csvIn(file){
+  if(!file)return;
+  file.arrayBuffer().then(buf=>{
+    const u=new Uint8Array(buf);let t;
+    if(u[0]===0xFF&&u[1]===0xFE)t=new TextDecoder('utf-16le').decode(buf);
+    else try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){t=new TextDecoder('shift_jis').decode(buf)}
+    const rows=parseCsv(t.replace(/^﻿/,''));if(!rows.length){toast('中身が空のファイルです');return}
+    const h=rows[0].map(x=>x.trim()),map={},used=new Set();
+    CSVF.forEach(([k,,rx])=>{const i=h.findIndex((x,j)=>!used.has(j)&&rx.test(x)&&!(k==='cost'&&/日|先|店/.test(x)));map[k]=i;if(i>=0)used.add(i)});
+    const hasHead=map.name>=0||map.cost>=0||map.memo>=0;
+    ci={file:file.name,head:hasHead?h:rows[0].map((_,i)=>'列'+(i+1)),rows:hasHead?rows.slice(1):rows,map,date:today(),choice:{},dup:false};
+    if(!hasHead)CSVF.forEach(([k])=>map[k]=-1);
+    ciPool=null;ciDraw();
+  }).catch(()=>toast('読み込めないファイルです'));
+}
+const ciNum=v=>{const n=parseFloat(String(v??'').replace(/[^\d.\-]/g,''));return isNaN(n)?'':n};
+function ciDate(v){const s=String(v||'').normalize('NFKC');let m=s.match(/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/)||s.match(/^(\d{4})(\d{2})(\d{2})/);
+  return m?`${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`:''}
+// メモのうち店名にあたる部分: 区切り( / | 改行 )があれば、その前だけ。なければ全文
+const ciShop=v=>String(v||'').split(/[\/／|｜\r\n]/)[0].trim();
+function ciItems(){ // CSVの行 → 仕入れ1件ずつ(店はまだ未定)
+  const m=ci.map,g=(r,k)=>m[k]>=0?(r[m[k]]||'').trim():'';
+  const have=new Set(db.items.map(i=>[i.date,i.name,+i.cost].join('|')));
+  return ci.rows.map(r=>{const cd=g(r,'cond'),it={date:ciDate(g(r,'date'))||ci.date,name:g(r,'name'),category:g(r,'category'),jan:g(r,'jan'),cost:ciNum(g(r,'cost')),qty:ciNum(g(r,'qty'))||1,expected:ciNum(g(r,'expected')),
+      cond:/ジャンク/.test(cd)?'ジャンク':/新品|new/i.test(cd)?'新品':'中古',memo:g(r,'memo'),key:g(r,'shop')||ciShop(m.memo>=0?r[m.memo]:'')};
+    it.dup=have.has([it.date,it.name,+it.cost].join('|'));return it}).filter(i=>i.name&&i.cost!=='');
+}
+function ciRank(key){ // メモの文字列に近い店を、登録済み・未登録それぞれ近い順に
+  if(!ciPool){const hide=new Set(db.hide||[]),reg=new Set(db.stores.map(s=>s.osm).filter(Boolean));
+    ciPool=allCands().filter(c=>c.brand&&!hide.has(c.id)&&!reg.has(c.id)&&!isBook(c)).map(c=>({c,t:mkTarget(c.name,c.brand)}))}
+  const n=nz(key),a=chainOf(n),m={n,ch:a.ch,rest:a.rest};
+  const reg=db.stores.map(s=>({s,sc:n?matchScore(m,mkTarget(s.name,s.type))+.05:0})).sort((x,y)=>y.sc-x.sc);
+  const un=n?ciPool.map(p=>({c:p.c,sc:matchScore(m,p.t)})).filter(x=>x.sc>=.5).sort((x,y)=>y.sc-x.sc).slice(0,5):[];
+  return{n,reg,un};
+}
+function ciDraw(){
+  const d=$('#dlg'),its=ciItems(),m=ci.map,al=db.alias||{};
+  const groups=new Map();its.forEach(i=>{if(i.dup&&!ci.dup)return;(groups.get(i.key)||groups.set(i.key,[]).get(i.key)).push(i)});
+  const ndup=its.filter(i=>i.dup).length;
+  const gh=[...groups].map(([key,list],gi)=>{
+    const r=ciRank(key),top=[...r.reg.map(x=>({v:x.s.id,sc:x.sc})),...r.un.map(x=>({v:'c:'+x.c.id,sc:x.sc}))].sort((a,b)=>b.sc-a.sc);
+    let v=ci.choice[key],st='';
+    if(v===undefined){
+      if(al[r.n]&&store(al[r.n])){v=al[r.n];st='<span class="tag" style="background:#166534;color:#fff">前回と同じ</span>'}
+      else if(top[0]&&top[0].sc>=.5){v=top[0].v;const amb=top[1]&&top[0].sc-top[1].sc<.06;st=top[0].sc>=.8&&!amb?'<span class="tag" style="background:#166534;color:#fff">一致</span>':'<span class="tag" style="background:#b45309;color:#fff">要確認</span>'}
+      else{v='';st='<span class="tag" style="background:#b91c1c;color:#fff">店が分かりません</span>'}
+      ci.choice[key]=v;
+    }else if(!v)st='<span class="tag" style="background:#b91c1c;color:#fff">取り込まない</span>';
+    const sum=list.reduce((a,i)=>a+i.cost*i.qty,0);
+    return`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row sp" style="flex-wrap:nowrap"><b style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${key?esc(key):'(メモが空)'}</b>${st}</div>
+      <div class="sub">${list.length}点・仕入 ${yen(sum)}: ${esc(list.slice(0,3).map(i=>i.name).join(' / '))}${list.length>3?' …':''}</div>
+      <select data-g="${gi}" style="width:100%;margin-top:4px"><option value="">取り込まない(店を選ぶとこの${list.length}点を取り込みます)</option>
+      ${r.un.length?`<optgroup label="未登録の店(選ぶと店舗も登録します)">${r.un.map(x=>`<option value="c:${x.c.id}"${v==='c:'+x.c.id?' selected':''}>${esc(x.c.name)}</option>`).join('')}</optgroup>`:''}
+      <optgroup label="登録済みの店(メモに近い順)">${r.reg.map(x=>`<option value="${x.s.id}"${v===x.s.id?' selected':''}>${esc(x.s.name)}</option>`).join('')}</optgroup></select></div>`;
+  });
+  const keys=[...groups.keys()];
+  d.innerHTML=`<form><h2>CSVから仕入れを取り込む</h2><div class="sub">${esc(ci.file)}・${ci.rows.length}行</div>
+    <details${m.name<0||m.cost<0?' open':''} style="margin:8px 0"><summary>列の割り当て(読み違えていたら直す)</summary><div class="grid2" style="margin-top:6px">
+    ${CSVF.map(([k,lb])=>`<div><label>${lb}</label><select data-m="${k}"><option value="-1">(なし)</option>${ci.head.map((h,i)=>`<option value="${i}"${m[k]===i?' selected':''}>${esc(h||'列'+(i+1))}${ci.rows[0]&&ci.rows[0][i]?' 例: '+esc(ci.rows[0][i].slice(0,14)):''}</option>`).join('')}</select></div>`).join('')}
+    <div><label>日付の列がない行の仕入れ日</label><input type="date" id="cidate" value="${ci.date}"></div></div></details>
+    ${m.name<0||m.cost<0?'<div class="card" style="border-color:#b91c1c">「商品名」と「仕入れ値」の列を上で選んでください。</div>':''}
+    ${ndup?`<label class="sub" style="display:block;margin:6px 0"><input type="checkbox" id="cidup"${ci.dup?' checked':''}> すでに取り込み済みと思われる ${ndup} 点も取り込む(日付・商品名・仕入れ値が同じ)</label>`:''}
+    <div style="max-height:46vh;overflow:auto">${gh.join('')||'<div class="sub" style="padding:12px 0">取り込める行がありません。</div>'}</div>
+    <div class="sub" style="margin-top:6px">メモの店名ごとにまとめています。メモに「店名 / 補足」のように「/」か改行で区切って書くと、区切りより前だけを店名として読みます。店が違っていたら選び直してください。直した内容は覚えて、次回から同じメモは自動でその店にします。</div>
+    <div class="row sp" style="margin-top:14px"><span></span><div class="row"><button type="button" id="fc">キャンセル</button><button class="primary">取り込む</button></div></div></form>`;
+  d.querySelector('#fc').onclick=()=>{ci=null;d.close()};
+  d.querySelectorAll('[data-m]').forEach(e=>e.onchange=()=>{ci.map[e.dataset.m]=+e.value;ci.choice={};ciDraw()});
+  d.querySelectorAll('[data-g]').forEach(e=>e.onchange=()=>{ci.choice[keys[+e.dataset.g]]=e.value;ciDraw()});
+  const cd=d.querySelector('#cidate');if(cd)cd.onchange=()=>{ci.date=cd.value||today();ciDraw()};
+  const du=d.querySelector('#cidup');if(du)du.onchange=()=>{ci.dup=du.checked;ciDraw()};
+  d.querySelector('form').onsubmit=e=>{
+    e.preventDefault();if(m.name<0||m.cost<0){toast('商品名と仕入れ値の列を選んでください');return}
+    snap();let n=0,ns=0,skip=0;db.alias=db.alias||{};
+    groups.forEach((list,key)=>{let v=ci.choice[key];if(!v){skip+=list.length;return}
+      if(v.startsWith('c:')){const c=allCands().find(x=>x.id===v.slice(2));if(!c){skip+=list.length;return}v=candToStore(c).id;ns++}
+      const k=nz(key);if(k)db.alias[k]=v;
+      list.forEach(i=>{db.items.push({id:uid(),storeId:v,date:i.date,name:i.name,category:i.category,cost:i.cost,qty:i.qty,expected:i.expected,sold:'',soldDate:'',cond:i.cond,fee:'',ship:'',jan:i.jan,memo:i.memo});n++})});
+    if(!n){undoSnap=null;toast('取り込む店が選ばれていません');return}
+    ci=null;save();d.close();view={tab:'items'};render();toast(`${n}点を取り込みました${ns?`(店舗を${ns}店登録)`:''}${skip?`・${skip}点は見送り`:''}`,1);
+  };
+  if(!d.open)d.showModal();
+}
+// パソコンでは、CSVファイルを画面に落とすだけで取り込み画面が開く
+addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))e.preventDefault()});
+addEventListener('drop',e=>{const f=e.dataTransfer&&e.dataTransfer.files[0];if(!f)return;e.preventDefault();if(/\.(csv|tsv|txt)$/i.test(f.name))csvIn(f);else toast('CSVファイルを置いてください')});
 
 /* ---------- ルート ---------- */
 function editRoute(id){
