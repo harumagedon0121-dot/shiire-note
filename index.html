@@ -757,10 +757,8 @@ function rSuggest(rid){const r=db.routes.find(x=>x.id===rid);let n=0;candidates(
    Googleマップは1回に10地点までなので、それを超えるルートは複数のリンクに分ける(2本目は1本目の終点から出発) */
 function mapUrls(r){
   const pts=[];r.storeIds.map(store).filter(Boolean).forEach(s=>{const l=pts[pts.length-1];
-    if(l&&l.s&&hasPos(s)&&km(l.s,s)<=NEAR){const a=isRough(l.s),b=isRough(s);if(!a&&!b)return;
-      // 位置が目安の店は「近い」が当てにならないので、住所が同じときだけ1地点にまとめる(正確な方の位置を使う)
-      if(adr0(l.s)&&adr0(l.s)===adr0(s)){if(a&&!b){l.s=s;l.t=navTo(s)}return}}
-    pts.push(hasPos(s)?{t:navTo(s),s}:{t:s.address||s.name})});
+    if(l&&l.s&&sameSpot(l.s,s)){if(hasPos(s)&&(!hasPos(l.s)||(isRough(l.s)&&!isRough(s)))){l.s=s;l.t=navTo(s)}return} // 位置が確かな方を使う
+    pts.push(hasPos(s)?{t:navTo(s),s}:{t:s.address||s.name,s})});
   const out=[];
   const mk=(i,n)=>{const c=pts.slice(i,i+n),p=new URLSearchParams({api:'1',travelmode:'driving',destination:c[c.length-1].t});
     const o=i?pts[i-1].t:r.start;if(o)p.set('origin',o);if(c.length>1)p.set('waypoints',c.slice(0,-1).map(x=>x.t).join('|'));
@@ -789,6 +787,7 @@ function vRoutes(){
   const t=today(),urls=mapUrls(r),sk=skIds(r),skipped=id=>sk.includes(id),A=ids.map(id=>({id,s:store(id),st:storeStats(id)})),done=x=>x.st.last===t,todo=A.filter(x=>!done(x)&&!skipped(x.id));
   const next=todo.find(x=>x.id===rtNow)||A.find(x=>x.id===rtCur&&done(x))||todo[0],here=!!next&&done(next);rtCur=next?next.id:'';
   const td=db.items.filter(i=>i.date===t&&ids.includes(i.storeId));
+  const gh={},gi={};rGroups(r).forEach(g=>{const l=g.ids.filter(store);if(l.length>1){gh[l[0]]=`<div class="sub" style="margin:14px 0 6px;font-weight:600">同じ場所の${l.length}店</div>`;l.forEach(i=>gi[i]=' style="margin-left:12px"')}});
   const info=({s,st})=>{const n=(s.notes||[])[0];return`<div>${tagsHtml(s)}${s.saleDays?`<span class="tag warn">セール: ${esc(s.saleDays)}</span>`:''}</div>${s.caution?`<div class="warnb">⚠ ${esc(s.caution)}</div>`:''}${n?`<div class="note"><span class="sub">${esc(n.date)}${nby(n)}</span><br>${esc(n.text)}</div>`:''}`};
   return`<div class="row sp"><button onclick="view.routeId=null;render()">← ルート一覧</button>${menu(`<button onclick="view.rEdit=true;render()">店の追加・並べ替え</button><button onclick="editRoute('${r.id}')">名前・出発地を編集</button><button onclick="rMap('${r.id}',1)">地図で見る</button>`)}</div>
   <div class="row sp" style="margin:12px 0 4px"><h2 style="margin:0">${esc(r.name)} ${whoT(r)}</h2><b>${A.filter(done).length} / ${A.length}店</b></div>
@@ -796,28 +795,46 @@ function vRoutes(){
   <div class="row" style="margin:8px 0 12px">${urls.map(u=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u.url)}">全体をGoogleマップで開く${urls.length>1?`(${u.from===u.to?'':u.from+'〜'}${u.to}か所目)`:''}</a>`).join('')}</div>
   ${next?'':`<div class="card hero"><div class="big">今日のルートは終わりです</div><div>仕入れ ${td.reduce((a,i)=>a+(+i.qty||1),0)}点・${yen(td.reduce((a,i)=>a+calc(i).invest,0))}</div></div>`}
   ${A.map((x,i)=>{const{id,s,st}=x;
-    if(next&&id===next.id)return`<div class="card hero"><div class="row sp"><span class="sub">${here?'今いる店':'次の店'}(${i+1}番目)</span>${rkB(st)}</div><div class="big">${RATE[s.rating]||''} ${esc(s.name)}</div>
+    if(next&&id===next.id)return`${gh[id]||''}<div class="card hero"${gi[id]||''}><div class="row sp"><span class="sub">${here?'今いる店':'次の店'}(${i+1}番目)</span>${rkB(st)}</div><div class="big">${RATE[s.rating]||''} ${esc(s.name)}</div>
       <div class="sub">${s.hours?esc(s.hours)+' ・ ':''}1回の見込み <b class="${cls(st.avg)}">${yen(st.avg)}</b> ・ ${lastT(st)}</div>${info(x)}
       <div class="act">${navB(s,here?'':'primary')}<button class="${here?'primary':''}" onclick="editItem(null,'${id}')">+ 仕入れ</button>${here?`<button style="grid-column:1/-1" onclick="rtNow=rtCur='';render();scrollTo(0,0)">${todo.length?'次の店へ':'ルートを終える'}</button>`:`<button onclick="rNoBuy('${id}')">買わずに次へ</button><button onclick="rSkip('${id}',1)">今日はとばす</button>`}</div>
       ${here?`<div class="sub" style="margin-top:8px">この店の今日の仕入れ ${td.filter(z=>z.storeId===id).length}件</div>`:''}
       ${fold('rtm','そのほか',`<div class="act" style="margin-top:0"><button onclick="openStore('${id}')">店を見る</button><button onclick="addNote('${id}')">メモを書く</button>${isRough(s)||!hasPos(s)?`<button style="grid-column:1/-1" onclick="hereSet('${id}')">📍 今いる場所をこの店の位置にする</button>`:''}</div>`)}</div>`;
     const d=done(x),k=skipped(id)&&!d,q=td.filter(z=>z.storeId===id).length;
-    return`<details class="card fold"><summary><span class="nm" ${d||k?'style="color:var(--sub)"':''}>${d?'<span class="good">✓</span>':i+1+'.'} ${esc(s.name)}</span><span class="sub">${d?(q?`仕入れ${q}件`:'訪問だけ'):k?'とばした':st.avg==null?esc(s.hours||''):yen(st.avg)}</span></summary>
+    return`${gh[id]||''}<details class="card fold"${gi[id]||''}><summary><span class="nm" ${d||k?'style="color:var(--sub)"':''}>${d?'<span class="good">✓</span>':i+1+'.'} ${esc(s.name)}</span><span class="sub">${d?(q?`仕入れ${q}件`:'訪問だけ'):k?'とばした':st.avg==null?esc(s.hours||''):yen(st.avg)}</span></summary>
       ${info(x)}<div class="act">${d?'':`<button onclick="${k?`rSkip('${id}',0)`:`rtNow='${id}';render();scrollTo(0,0)`}">次にここへ行く</button>`}${navB(s)}<button onclick="editItem(null,'${id}')">+ 仕入れ</button><button onclick="openStore('${id}')">店を見る</button></div></details>`}).join('')}
   <button style="width:100%" onclick="view.rEdit=true;render()">店の追加・並べ替え</button>`;
 }
 function rMap(id,look){const r=db.routes.find(x=>x.id===id);mflt.route=id;mflt.look=look?id:'';if(r.storeIds.some(i=>hasPos(store(i))))mapPos=null;go('map')}
-/* 同じ場所の店(併設店)は1つのまとまりとして動かす。位置が目安の店は距離が当てにならないので、住所が同じときだけ同じ場所とみなす(mapUrls と同じ考え方) */
-const sameSpot=(a,b)=>hasPos(a)&&hasPos(b)&&km(a,b)<=NEAR&&((!isRough(a)&&!isRough(b))||(!!adr0(a)&&adr0(a)===adr0(b)));
+/* 同じ場所の店(併設店)は1つのまとまりとして動かす。見分け方は上から順に:
+   (1)自分で「上とまとめる」「分ける」を押した(s.spot。'x'で始まるものは「分ける」) (2)住所が同じ(書き方の違いはならす)
+   (3)すぐ近くで、どちらも位置が確か (4)住所が足りない店は、◯◯オフ系列で地名が同じ */
+let BADR=new Map(); // 店舗データの住所。登録が古い店は、こちらの正しい住所で比べる
+const adrN=s=>{const a=String(BADR.get(s.osm)||s.address||s.addr||'').normalize('NFKC').trim().replace(/\s.*$/,'');if(/丁目$/.test(a))return'';
+  const n=a.replace(/[‐‑–—―ー−]/g,'-').replace(/丁目|番地の?|番|号|の(?=\d)/g,'-').replace(/大字|字/g,'').replace(/-+/g,'-').replace(/-$/,'');return/\d$/.test(n)?n:''};
+const HOFF=/^(ハードオフ|オフハウス|ホビーオフ|ガレージオフ|モードオフ|リカーオフ)/;
+const offLoc=s=>{const n=String(s.name||'').normalize('NFKC').trim();return HOFF.test(n)?n.replace(HOFF,'').replace(/[\s・]|号|店$/g,''):''};
+function sameSpot(a,b){
+  if(a.spot&&a.spot===b.spot)return true;if([a.spot,b.spot].some(x=>x&&x[0]==='x')||(a.spot&&b.spot))return false;
+  const d=hasPos(a)&&hasPos(b)?km(a,b):null,p=adrN(a),q=adrN(b);
+  if(p&&p===q)return d==null||d<3;
+  if(d!=null&&d<=NEAR&&!isRough(a)&&!isRough(b))return true;
+  const l=offLoc(a);return!!l&&l===offLoc(b)&&(!p||!q)&&(d==null||d<3)}
+const gSame=(g,ids)=>g.ids.some(i=>store(i)&&ids.some(j=>store(j)&&sameSpot(store(i),store(j))));
+function rJoin(rid,id){ // 1つ上の店と同じ場所にする。ほかのルートでも同じようにまとまる
+  const r=db.routes.find(x=>x.id===rid),G=rGroups(r),k=G.findIndex(g=>g.ids.includes(id));if(k<1)return;
+  snap();const A=G[k-1].ids.map(store).filter(Boolean),B=G[k].ids.map(store).filter(Boolean),t='g'+uid();A.concat(B).forEach(s=>s.spot=t);
+  save();render();toast(`「${A[0].name}」と「${B[0].name}」を同じ場所にしました`,1)}
+function rSplit(id){const s=store(id);snap();s.spot='x'+uid();save();render();toast(`「${s.name}」を別の場所として分けました`,1)}
 function rGroups(r){ // 続けて並ぶ同じ場所の店をまとめる。この端末にまだ届いていない店は、直前のまとまりに付けて順番を保つ
   const G=[],pre=[];r.storeIds.forEach(id=>{const s=store(id),g=G[G.length-1];if(!s){(g?g.ids:pre).push(id);return}
-    if(g&&sameSpot(g.s,s))g.ids.push(id);else G.push({s,ids:[id]})});
+    if(g&&gSame(g,[id]))g.ids.push(id);else G.push({s,ids:[id]})});
   if(G.length)G[0].ids.unshift(...pre);return G}
 function rGMove(rid,g,d){const r=db.routes.find(x=>x.id===rid),G=rGroups(r),j=g+d;if(j<0||j>=G.length)return;
   if(pinned(r)&&(g===0||j===0)){toast('出発店舗は固定されています。動かすには「固定を解除」を押してください');return}
   [G[g],G[j]]=[G[j],G[g]];r.storeIds=G.flatMap(x=>x.ids);save();render()}
 // 離れた順番になっている同じ場所の店を、最初に出てくる所へ集める
-function rGather(rid){const r=db.routes.find(x=>x.id===rid),O=[];rGroups(r).forEach(g=>{const h=O.find(x=>sameSpot(x.s,g.s));if(h)h.ids.push(...g.ids);else O.push(g)});
+function rGather(rid){const r=db.routes.find(x=>x.id===rid),O=[];rGroups(r).forEach(g=>{const h=O.find(x=>gSame(x,g.ids));if(h)h.ids.push(...g.ids);else O.push(g)});
   snap();r.storeIds=O.flatMap(x=>x.ids);save();render();toast('同じ場所の店をまとめました',1)}
 /* ルートの店を足す・並べ替える画面 */
 function vRouteEdit(r){
@@ -826,17 +843,18 @@ function vRouteEdit(r){
   <h2 style="margin-top:14px">${esc(r.name)} の店</h2>
   <div class="card"><div class="row" style="flex-wrap:nowrap"><select id="radd"><option value="">店舗を選んで追加…</option>${rest.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button style="flex:none" onclick="rAdd('${r.id}',$('#radd').value)">追加</button></div>
     <div class="row" style="margin-top:8px"><button onclick="rMap('${r.id}')">地図で店を選ぶ</button><button onclick="rSuggest('${r.id}')">しばらく行っていない店を追加</button>${n>2?`<button onclick="rSort('${r.id}')">近い順に並べ替え</button>`:''}</div></div>
-  ${G.some((g,i)=>G.some((h,j)=>j>i&&sameSpot(g.s,h.s)))?`<div class="warnb">同じ場所の店が、離れた順番になっています。<button class="sm" onclick="rGather('${r.id}')">まとめる</button></div>`:''}
+  ${G.some((g,i)=>G.some((h,j)=>j>i&&gSame(g,h.ids)))?`<div class="warnb">同じ場所の店が、離れた順番になっています。<button class="sm" onclick="rGather('${r.id}')">まとめる</button></div>`:''}
   ${G.map((g,gi)=>{const ids=g.ids.filter(store),n=ids.length,lock=pinned(r)&&gi===0,no=id=>r.storeIds.indexOf(id)+1;
     const mv=`<button class="sm" aria-label="上へ" ${gi===0?'disabled':''} onclick="rGMove('${r.id}',${gi},-1)">↑</button><button class="sm" aria-label="下へ" ${gi===G.length-1?'disabled':''} onclick="rGMove('${r.id}',${gi},1)">↓</button>`;
     const del=id=>pinned(r)&&id===r.pin?'':`<button class="sm danger" onclick="rDel('${r.id}',${no(id)-1})">外す</button>`;
     const pin=id=>gi||r.storeIds[0]!==id?'':lock?`<button class="sm" onclick="rPin('${r.id}',0)">固定を解除</button>`:`<button class="sm" onclick="rPin('${r.id}',1)">出発店舗に固定</button>`;
+    const jn=gi&&!(lock)?`<button class="sm" onclick="rJoin('${r.id}','${ids[0]}')">上とまとめる</button>`:'';
     const tag=id=>pinned(r)&&id===r.pin?' <span class="tag">🔒 出発店舗</span>':'';
     const box=h=>`<div class="card"${lock?' style="outline:2px solid var(--acc)"':''}>${h}</div>`;
-    if(n===1)return box(`<div><b>${no(ids[0])}. ${esc(g.s.name)}</b>${tag(ids[0])}</div><div class="row" style="margin-top:8px">${lock?'':mv}${del(ids[0])}${pin(ids[0])}</div>`);
+    if(n===1)return box(`<div><b>${no(ids[0])}. ${esc(g.s.name)}</b>${tag(ids[0])}</div><div class="row" style="margin-top:8px">${lock?'':mv}${del(ids[0])}${pin(ids[0])}${jn}</div>`);
     return box(`<div class="row sp" style="flex-wrap:nowrap"><b>同じ場所の${n}店</b><span class="row" style="flex-wrap:nowrap">${lock?'<span class="sub">先頭に固定中</span>':`<span class="sub">まとめて</span>${mv}`}</span></div>
       ${ids.map((id,k)=>{const fx=pinned(r)&&id===r.pin,up=k===0||(pinned(r)&&ids[k-1]===r.pin);
-        return`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><div>${no(id)}. ${esc(store(id).name)}${tag(id)}</div><div class="row" style="margin-top:6px">${fx?'':`<button class="sm" aria-label="この中で上へ" ${up?'disabled':''} onclick="rMove('${r.id}',${no(id)-1},-1)">↑</button><button class="sm" aria-label="この中で下へ" ${k===n-1?'disabled':''} onclick="rMove('${r.id}',${no(id)-1},1)">↓</button>`}${del(id)}${pin(id)}</div></div>`}).join('')}`)}).join('')||'<div class="empty">店舗を追加してください。</div>'}`;
+        return`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><div>${no(id)}. ${esc(store(id).name)}${tag(id)}</div><div class="row" style="margin-top:6px">${fx?'':`<button class="sm" aria-label="この中で上へ" ${up?'disabled':''} onclick="rMove('${r.id}',${no(id)-1},-1)">↑</button><button class="sm" aria-label="この中で下へ" ${k===n-1?'disabled':''} onclick="rMove('${r.id}',${no(id)-1},1)">↓</button>`}${del(id)}${pin(id)}<button class="sm" onclick="rSplit('${id}')">分ける</button></div></div>`}).join('')}${jn?`<div class="row" style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">${jn}</div>`:''}`)}).join('')||'<div class="empty">店舗を追加してください。</div>'}`;
 }
 
 /* ---------- 地図 ---------- */
@@ -871,7 +889,7 @@ const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
 const CHRX=new RegExp(CHAINS,'i');
 fetch('chains.tsv?v=7').then(r=>r.ok?r.text():'').then(t=>{
   BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return boFix({id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',old:a[10]||'',rough:a[11]==='1',src:'ov',off:a[0].startsWith('of')})}).filter(c=>!EXCL.test(c.name+' '+c.brand));
-  RGH=new Map(BASE.filter(c=>c.rough).map(c=>[c.id,c]));
+  RGH=new Map(BASE.filter(c=>c.rough).map(c=>[c.id,c]));BADR=new Map(BASE.filter(c=>c.addr).map(c=>[c.id,c.addr]));
   const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
   BRANDS=Object.entries(n).sort((a,b)=>b[1]-a[1]);
   const nonApp=new Set(BASE.filter(c=>c.kind!=='アパレル中心').map(c=>c.brand));APPB=new Set(BRANDS.map(x=>x[0]).filter(x=>!nonApp.has(x)));
@@ -1589,7 +1607,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-16 D';
+const VER='2026-12-16 E';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
