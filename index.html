@@ -161,7 +161,7 @@ function setMe(v){v=String(v||'').trim().slice(0,20);if(v===ME.name)return;if(sy
   const same=v&&Object.entries(db.who||{}).some(([i,n])=>i!==ME.id&&n===v);save();toast(!v?'名前を消しました':same?`「${v}」にしました。同じ名前の端末の記録は、同じ人の入力として表示します`:`この端末の名前を「${v}」にしました`)}
 const whoNone=()=>[...db.stores,...db.stores.flatMap(s=>s.notes||[]),...db.items,...db.visits,...db.routes].filter(x=>!x.w&&!x.by&&!x.src);
 function whoMine(){const l=whoNone();if(!confirm(`名前の付いていない記録${l.length}件を、この端末の人の入力にします。よろしいですか?`))return;snap();l.forEach(x=>x.w=ME.id);save();render();toast(`${l.length}件に名前を付けました`,1)}
-function saveUI(){try{localStorage.setItem(UIK,JSON.stringify({tab:view.tab,sh:shopTab,sk:{...rtSkip,cur:rtCur},mp:mapPos?{c:[mapPos.c.lat??mapPos.c[0],mapPos.c.lng??mapPos.c[1]],z:mapPos.z}:null}))}catch(e){}}
+function saveUI(){try{localStorage.setItem(UIK,JSON.stringify({tab:view.tab,sh:shopTab,rc:{d:today(),id:rtCur},mp:mapPos?{c:[mapPos.c.lat??mapPos.c[0],mapPos.c.lng??mapPos.c[1]],z:mapPos.z}:null}))}catch(e){}}
 /* 通知と「元に戻す」 */
 let undoSnap=null,toastT=0;
 function toast(msg,undo){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast'}
@@ -769,16 +769,21 @@ function mapUrls(r){
   return out;
 }
 /* 回っている日の画面: 行った店(今日の訪問か仕入れがある店)と、とばした店を除いた最初の店を「次の店」として大きく出す */
-let rtSkip=ui.sk&&ui.sk.d===today()?ui.sk:{d:today(),ids:[]},rtNow='',rtCur=rtSkip.cur||'';
-const skipped=id=>rtSkip.d===today()&&rtSkip.ids.includes(id);
-function rSkip(id,on){if(rtSkip.d!==today())rtSkip={d:today(),ids:[]};rtSkip.ids=rtSkip.ids.filter(x=>x!==id);if(on)rtSkip.ids.push(id);rtNow=on?'':id;render();scrollTo(0,0)}
+let rtNow='',rtCur=ui.rc&&ui.rc.d===today()?ui.rc.id:'';
+const skIds=r=>{const[d,l]=String(r.sk||'').split('|');return d===today()&&l?l.split(','):[]};
+function rSkip(id,on){const r=db.routes.find(x=>x.id===view.routeId);if(!r)return;const l=skIds(r).filter(x=>x!==id);if(on)l.push(id);if(l.length)r.sk=today()+'|'+l.join(',');else delete r.sk;rtNow=on?'':id;save();render();scrollTo(0,0)}
 function rNoBuy(id){snap();db.visits.push({id:uid(),storeId:id,date:today(),minutes:'',memo:''});rtNow=rtCur='';save();render();scrollTo(0,0);toast(`「${store(id).name}」を訪問だけ記録しました`,1)}
+function rtShare(){
+  if(!sy)return`<div class="sub" style="margin-bottom:8px">ルートはこの端末の中だけにあります。<a href="#" style="color:var(--acc)" onclick="event.preventDefault();go('set')">設定の「家族と自動で共有」</a>でつなぐと、ほかの端末にも出ます。</div>`;
+  if(sy.route===false)return`<div class="warnb">⚠ この端末はルートの共有がオフです。<button class="sm" onclick="syOpt('route',true);render();toast('ルートの共有をオンにしました')">オンにする</button></div>`;
+  if(sy.hold||syErr)return`<div class="warnb">⚠ ${sy.hold?'共有が確認待ちで止まっています':SYE[syErr]}。<button class="sm" onclick="go('set')">設定を見る</button></div>`;
+  return''}
 function vRoutes(){
   const r=view.routeId&&db.routes.find(x=>x.id===view.routeId);
   if(!r)return`<div class="row sp" style="margin-bottom:8px"><h2 style="margin:0">ルート ${db.routes.length}本</h2><button class="primary" onclick="newRoute()">+ ルートを作成</button></div>
-    ${db.routes.length?db.routes.map(x=>`<div class="card" style="cursor:pointer" onclick="view.routeId='${x.id}';render()"><div class="li"><div><b>${esc(x.name)}</b> ${whoT(x)}</div><span class="sub">${x.storeIds.filter(store).length}店</span></div><div class="sub">${x.storeIds.filter(store).map(i=>esc(store(i).name)).join(' → ')||'店舗未設定'}</div></div>`).join(''):'<div class="empty">ルートがありません。よく回る順路を登録しておくと、当日は「次の店」を順番に案内します。</div>'}`;
+    ${rtShare()}${db.routes.length?db.routes.map(x=>`<div class="card" style="cursor:pointer" onclick="view.routeId='${x.id}';render()"><div class="li"><div><b>${esc(x.name)}</b> ${whoT(x)}</div><span class="sub">${x.storeIds.filter(store).length}店</span></div><div class="sub">${x.storeIds.filter(store).map(i=>esc(store(i).name)).join(' → ')||'店舗未設定'}</div></div>`).join(''):'<div class="empty">ルートがありません。よく回る順路を登録しておくと、当日は「次の店」を順番に案内します。</div>'}`;
   const ids=r.storeIds.filter(store);if(view.rEdit||!ids.length)return vRouteEdit(r);
-  const t=today(),urls=mapUrls(r),A=ids.map(id=>({id,s:store(id),st:storeStats(id)})),done=x=>x.st.last===t,todo=A.filter(x=>!done(x)&&!skipped(x.id));
+  const t=today(),urls=mapUrls(r),sk=skIds(r),skipped=id=>sk.includes(id),A=ids.map(id=>({id,s:store(id),st:storeStats(id)})),done=x=>x.st.last===t,todo=A.filter(x=>!done(x)&&!skipped(x.id));
   const next=todo.find(x=>x.id===rtNow)||A.find(x=>x.id===rtCur&&done(x))||todo[0],here=!!next&&done(next);rtCur=next?next.id:'';
   const td=db.items.filter(i=>i.date===t&&ids.includes(i.storeId));
   const info=({s,st})=>{const n=(s.notes||[])[0];return`<div>${tagsHtml(s)}${s.saleDays?`<span class="tag warn">セール: ${esc(s.saleDays)}</span>`:''}</div>${s.caution?`<div class="warnb">⚠ ${esc(s.caution)}</div>`:''}${n?`<div class="note"><span class="sub">${esc(n.date)}${nby(n)}</span><br>${esc(n.text)}</div>`:''}`};
@@ -1341,10 +1346,12 @@ function syListen(){ // 相手が更新したことを受け取る
 document.addEventListener('visibilitychange',()=>{syListen();if(!document.hidden&&sy)sySync()});
 addEventListener('online',()=>{syListen();sySync()});
 /* 画面 */
+function syAll(){if(!sy)return;sy.last=0;syStore();sySync()}
+const syCnt=()=>{const n=c=>Object.keys(sy.base).filter(p=>p.startsWith(c+'/')).length;return`共有できている内容: 店${n('stores')}・仕入れ${sy.rec===false?'(オフ)':n('items')}・訪問${sy.rec===false?'(オフ)':n('visits')}・ルート${sy.route===false?'(オフ)':n('routes')+'本'}`};
 const syWait=()=>{if(!sy)return false;const N=syFlat(),B=sy.base;let n=0;N.forEach((v,p)=>{if(B[p]!==v)n++});return n||Object.keys(B).some(p=>!N.has(p)&&syOn(p.split('/')[0]))};
 function syText(){return!sy?'':sy.hold?'⚠ 確認待ち':syErr?'⚠ '+(syErr==='net'?'未接続':'共有エラー'):syBusy?'⇄ 更新中':sy.at?'⇄ 共有中':'⇄ 準備中'}
 function syStat(){const e=$('#syS');if(e)e.textContent=syText();const d=$('#syD');if(d)d.innerHTML=syDet()}
-function syDet(){if(!sy)return'';return(syErr?`<span class="warn">⚠ ${SYE[syErr]}</span>`:sy.at?`✓ 最終更新 ${new Date(sy.at).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:'最初の更新をしています…')
+function syDet(){if(!sy)return'';return(syErr?`<span class="warn">⚠ ${SYE[syErr]}</span>`:sy.at?`✓ 最終更新 ${new Date(sy.at).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}<div class="sub">${syCnt()}</div>`:'最初の更新をしています…')
   +(sy.hold?`<div class="warn" style="margin-top:8px">⚠ この端末で${sy.hold}件がまとめて消えています。相手の端末からも消しますか?<div class="row" style="margin-top:6px"><button class="sm" onclick="syBack()">消さずに共有データから戻す</button><button class="sm danger" onclick="sy.hold=0;sy.okDel=true;syStore();sySync()">相手からも消す</button></div></div>`:'')}
 function syBack(){sy.hold=0;sy.base={};sy.last=0;syStore();sySync()}
 const syLink=()=>location.origin+location.pathname+'#join='+b64u(new TextEncoder().encode(JSON.stringify([1,sy.url,sy.room,sy.key])));
@@ -1412,7 +1419,7 @@ function sySet(){
     ${sy&&!ME.name?'<div class="warn" style="margin-top:6px">⚠ 名前がないと、相手の画面では「相手」と表示されます</div>':''}${nn?`<button class="sm" style="margin-top:8px" onclick="whoMine()">名前のない記録${nn}件を自分の入力にする</button>`:''}</div>
   <h2>家族と自動で共有</h2><div class="card">${!sy?`<div class="sub">1台で入力すると、参加しているほかの端末にも自動で出ます。自分の2台目にも使えます。枠の色と基準は、同じ名前の端末どうしだけでそろいます。</div>
     <div class="row" style="margin-top:10px"><button class="primary" onclick="syJoin()">招待リンクで参加する</button><button onclick="sySetup()">はじめて設定する</button></div>`
-  :`<div id="syD">${syDet()}</div><div class="row" style="margin-top:10px"><button class="primary" onclick="syInvite()">招待リンクを送る</button><button onclick="sySync()">今すぐ更新</button><button class="danger" onclick="syStop()">共有をやめる</button></div>
+  :`<div id="syD">${syDet()}</div><div class="row" style="margin-top:10px"><button class="primary" onclick="syInvite()">招待リンクを送る</button><button onclick="syAll()">今すぐ更新</button><button class="danger" onclick="syStop()">共有をやめる</button></div>
     <label style="margin-top:12px">この端末で共有する内容</label><div class="sub">店の情報と店のメモ、いつもの手数料・送料は必ず共有します。</div>${ck('rec','仕入れ・訪問の記録')}${ck('route','ルート')}${ck('pref','枠の色と基準(同じ名前の端末どうしだけ)')}`}</div>`}
 function wipeAll(){if(!confirm((sy?'自動共有をやめて、この端末の':'')+'全データを消去します。'+(sy?'相手の端末の記録は残ります。':'')+'元に戻せません。よろしいですか?'))return;if(sy)syStop(1);db=blank();save();render()}
 
@@ -1459,7 +1466,8 @@ function shSend(){
     <div class="sub" style="margin-top:6px">設定・写真・非表示にした店・ほかの人からもらったメモや成績は含めません。渡したファイルは、あとから取り消せません。</div>
     <div class="row sp" style="margin-top:14px"><button type="button" id="fc">キャンセル</button><button class="primary">共有する</button></div></form>`;
   const f=d.querySelector('form'),E=f.elements,opt=()=>({name:E.nick.value.trim(),notes:E.notes.checked,routes:E.routes.checked,perf:E.perf.checked});
-  const upd=()=>{d.querySelector('#shn').innerHTML='渡す内容: <b>'+esc(shCount(shMake(E.scope.value,opt())))+'</b>'};
+  const upd=()=>{const x=shMake(E.scope.value,opt()),v=E.scope.value,out=E.routes.checked&&v.startsWith('a:')?db.routes.filter(q=>q.storeIds.some(store)&&!x.routes.some(z=>z.k===q.id)):[];
+    d.querySelector('#shn').innerHTML='渡す内容: <b>'+esc(shCount(x))+'</b>'+(out.length?`<div class="warn" style="margin-top:6px">⚠ 選んだ地域の外の店を含むため、入らないルート: ${out.map(q=>esc(q.name)).join('、')}。渡したいときは「共有する店」で「登録した店すべて」かそのルートを選んでください。</div>`:'')};
   f.onchange=upd;upd();d.querySelector('#fc').onclick=()=>d.close();
   f.onsubmit=async e=>{e.preventDefault();const o=opt();if(!o.name){toast('名前を入れてください');return}if(o.name!==ME.name)setMe(o.name);
     const x=shMake(E.scope.value,o),text=JSON.stringify(x),name=`shiire-share-${today()}.txt`;save();d.close();
