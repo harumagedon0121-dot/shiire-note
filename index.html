@@ -322,7 +322,26 @@ const sinceT=st=>st.since==null?'未訪問':st.since<=0?'今日':st.since+'日�
 const lastT=st=>st.since==null?'まだ行っていない':'前回 '+sinceT(st);
 const rkB=st=>{const k=rankOf(st);return k.k?`<span class="rk" style="background:${k.c};color:${inkOn(k.c)}" title="ランク${k.k}">${k.k}</span>`:''};
 const navUrl=s=>'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(hasPos(s)?navTo(s):s.address||s.name);
-const navB=(s,c)=>`<a class="btn ${c||''}" target="_blank" rel="noopener" href="${esc(navUrl(s))}">ナビ</a>`;
+/* ナビアプリ: 端末ごとに設定で選ぶ(共有しない)。
+   Yahoo!カーナビは緯度・経度しか受け取れない(公式仕様: yjcarnavi://navi/select)ので、位置が目安・未設定の店は店名で探せるGoogleマップで開く */
+const NAVS=[['g','Googleマップ'],['y','Yahoo!カーナビ'],['a','Appleマップ(iPhone)'],['ask','毎回選ぶ']];
+const navApp=()=>NAVS.some(x=>x[0]===db.settings.nav)?db.settings.nav:'g';
+const navOk=s=>hasPos(s)&&!isRough(s),c7=v=>String(+(+v).toFixed(7));
+const navLink=(s,k)=>k==='y'?`yjcarnavi://navi/select?lat=${c7(s.lat)}&lon=${c7(s.lng)}&name=${encodeURIComponent(s.name)}`:k==='a'?`https://maps.apple.com/?daddr=${c7(s.lat)},${c7(s.lng)}&dirflg=d`:navUrl(s);
+const navTag=(u,k,c,l)=>k==='y'?`<a class="btn ${c||''}" href="${esc(u)}" onclick="navWatch()">${l}</a>`:`<a class="btn ${c||''}" target="_blank" rel="noopener" href="${esc(u)}">${l}</a>`;
+function navB(s,c){const k=navApp();if(k==='g')return navTag(navUrl(s),'g',c,'ナビ');if(!navOk(s))return navTag(navUrl(s),'g',c,'ナビ(Google)');
+  return k==='ask'?`<button class="${c||''}" onclick="navAsk('${s.id}')">ナビ</button>`:navTag(navLink(s,k),k,c,'ナビ')}
+function navAsk(id){const s=store(id),d=$('#dlg');
+  d.innerHTML=`<h2>どのアプリで案内しますか?</h2><div class="sub" style="margin-bottom:10px">${esc(s.name)}</div><div style="display:grid;gap:8px" onclick="if(event.target.closest('a'))$('#dlg').close()">${NAVS.slice(0,3).map(([k,l])=>navTag(navLink(s,k),k,'',l)).join('')}</div><div class="row sp" style="margin-top:12px"><span></span><button onclick="$('#dlg').close()">やめる</button></div>`;d.showModal()}
+// アプリが入っていないと何も起きないので、画面が切り替わらなければ知らせる
+function navWatch(){const t=setTimeout(()=>{document.removeEventListener('visibilitychange',f);toast('Yahoo!カーナビが開かないときは、アプリが入っているか確かめてください。設定でほかのナビアプリに変えられます')},5000);
+  const f=()=>{if(document.hidden){clearTimeout(t);document.removeEventListener('visibilitychange',f)}};document.addEventListener('visibilitychange',f)}
+// これから行く店を、続けてYahoo!カーナビに渡す。一度に渡せるのは4か所(経由地3+目的地)まで。位置が目安の店の手前で止める
+function navNext(l){if(!['y','ask'].includes(navApp()))return'';const P=[];let stop='';
+  for(const s of l){if(P.length&&sameSpot(P[P.length-1],s))continue;if(!navOk(s)){stop=s.name;break}if(P.length===4)break;P.push(s)}
+  if(P.length<2)return'';
+  return navTag('yjcarnavi://navi/select?point=current'+P.map(s=>`&point=${c7(s.lat)},${c7(s.lng)},${encodeURIComponent(s.name)}`).join(''),'y','',`次の${P.length}か所をYahoo!カーナビで開く`)
+    +(stop&&P.length<4?`<div class="sub">「${esc(stop)}」は位置が目安か未設定なので、その手前までです。</div>`:'')}
 // 折りたたみ。開け閉めの状態は、画面を描き直しても保つ
 const foldS={};
 const fold=(k,title,html,open)=>`<details class="fold" ${(foldS[k]??open)?'open':''} ontoggle="foldS['${k}']=this.open"><summary><b>${title}</b></summary>${html}</details>`;
@@ -792,7 +811,7 @@ function vRoutes(){
   return`<div class="row sp"><button onclick="view.routeId=null;render()">← ルート一覧</button>${menu(`<button onclick="view.rEdit=true;render()">店の追加・並べ替え</button><button onclick="editRoute('${r.id}')">名前・出発地を編集</button><button onclick="rMap('${r.id}',1)">地図で見る</button>`)}</div>
   <div class="row sp" style="margin:12px 0 4px"><h2 style="margin:0">${esc(r.name)} ${whoT(r)}</h2><b>${A.filter(done).length} / ${A.length}店</b></div>
   <div class="sub">出発: ${esc(rtStart(r))}${r.memo?'・'+esc(rtMemo(r)):''}</div>
-  <div class="row" style="margin:8px 0 12px">${urls.map(u=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u.url)}">全体をGoogleマップで開く${urls.length>1?`(${u.from===u.to?'':u.from+'〜'}${u.to}か所目)`:''}</a>`).join('')}</div>
+  <div class="row" style="margin:8px 0 12px">${urls.map(u=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u.url)}">全体をGoogleマップで開く${urls.length>1?`(${u.from===u.to?'':u.from+'〜'}${u.to}か所目)`:''}</a>`).join('')}${navNext([...(next&&!here?[next]:[]),...todo.filter(x=>x!==next)].map(x=>x.s))}</div>
   ${next?'':`<div class="card hero"><div class="big">今日のルートは終わりです</div><div>仕入れ ${td.reduce((a,i)=>a+(+i.qty||1),0)}点・${yen(td.reduce((a,i)=>a+calc(i).invest,0))}</div></div>`}
   ${A.map((x,i)=>{const{id,s,st}=x;
     if(next&&id===next.id)return`${gh[id]||''}<div class="card hero"${gi[id]||''}><div class="row sp"><span class="sub">${here?'今いる店':'次の店'}(${i+1}番目)</span>${rkB(st)}</div><div class="big">${RATE[s.rating]||''} ${esc(s.name)}</div>
@@ -1192,7 +1211,7 @@ function initMap(){
       .bindPopup(`<b>${RATE[s.rating]||''} ${esc(s.name)}</b> ${roughTag(s)}<br><span class="sub">${esc(s.type)} ${esc(s.hours)}</span>${roughNote(s)}${s.saleDays?`<br>セール: ${esc(s.saleDays)}`:''}
         <br>1回の見込み <b style="color:${rankOf(st).t}">${st.avg==null?'—':yen(Math.round(st.avg))}</b>${st.avg==null?'':'(ランク'+rankOf(st).k+')'}<br>うち確定分 <b>${yen(st.perVisit)}</b>・空振り ${missT(st)}<br>${lastT(st)}<br>仕入れ ${st.n}点・確定利益 <b>${yen(st.real)}</b>・ROI ${pct(st.roi)}
         ${n?`<div class="sub" style="margin-top:4px">${esc(n.date)}${nby(n)} ${esc(n.text)}</div>`:''}
-        <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="editItem(null,'${s.id}')">+仕入れ</button><button class="sm" onclick="addVisit('${s.id}')">訪問</button>${routeBtn(s.id)}<button class="sm" onclick="view={tab:'stores',storeId:'${s.id}'};render()">詳細</button><a class="btn sm" style="padding:2px 8px;font-size:13px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(navTo(s))}">ナビ</a><button class="sm" onclick="addPhoto('${s.id}')">📷</button>${isRough(s)?`<button class="sm" onclick="hereSet('${s.id}')">📍 今いる場所に直す</button>`:''}<button class="sm" onclick="appStore('${s.id}')">${s.apparel?'アパレル中心を解除':'アパレル中心'}</button></div>${peerLine(s.id)}${s.apparel?'<div class="sub">アパレル中心の店(自動ルートの対象外)</div>':''}<div class="pp" data-sid="${s.id}"></div>`);
+        <div class="row" style="margin-top:8px;gap:4px"><button class="sm primary" onclick="editItem(null,'${s.id}')">+仕入れ</button><button class="sm" onclick="addVisit('${s.id}')">訪問</button>${routeBtn(s.id)}<button class="sm" onclick="view={tab:'stores',storeId:'${s.id}'};render()">詳細</button>${navB(s,'sm')}<button class="sm" onclick="addPhoto('${s.id}')">📷</button>${isRough(s)?`<button class="sm" onclick="hereSet('${s.id}')">📍 今いる場所に直す</button>`:''}<button class="sm" onclick="appStore('${s.id}')">${s.apparel?'アパレル中心を解除':'アパレル中心'}</button></div>${peerLine(s.id)}${s.apparel?'<div class="sub">アパレル中心の店(自動ルートの対象外)</div>':''}<div class="pp" data-sid="${s.id}"></div>`);
     if(!r||idx>=0)pts.push([s.lat,s.lng]);
     if(s.id===pendOpen)openLater=mk;
   });
@@ -1607,7 +1626,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-16 E';
+const VER='2026-12-17 A';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
@@ -1615,6 +1634,8 @@ function vSet(){
     <div><label>いつもの送料</label><input type="number" value="${s.ship}" onchange="setS('ship',this.value)"></div>
     <div><label>「長く売れていない」とする日数</label><input type="number" value="${s.stale}" onchange="setS('stale',this.value)"></div>
     <div><label>「次に行くなら」に出す日数</label><input type="number" value="${s.revisit}" onchange="setS('revisit',this.value)"></div></div></div>
+  <h2>ナビアプリ</h2><div class="card"><select aria-label="ナビアプリ" onchange="db.settings.nav=this.value;save();render()">${NAVS.map(([k,l])=>`<option value="${k}" ${navApp()===k?'selected':''}>${l}</option>`).join('')}</select>
+    <div class="sub" style="margin-top:6px">「ナビ」のボタンで開くアプリです。この端末だけの設定です。${['y','ask'].includes(navApp())?'Yahoo!カーナビは、アプリを入れておく必要があります。':''}${navApp()==='g'?'':'位置が目安か未設定の店は、店名で探せるGoogleマップで開きます。'}</div></div>
   <h2>地図の枠の色の基準<div class="sub" style="font-weight:400">1回の訪問あたりの見込み利益で決まります</div></h2><div class="card"><div class="grid2">
     ${RANKS.map((r,i)=>`<div><label>ランク${r[0]}${i<5?' (円以上)':' (Dの基準未満)'}</label><div class="row" style="flex-wrap:nowrap"><input type="color" value="${rankCol(r)}" style="width:52px;padding:2px;flex:none" onchange="db.settings.c${r[0]}=this.value;save()">${i<5?`<input type="number" value="${rankTh()[i]}" onchange="setS('r${r[0]}',this.value)">`:'<span class="sub">色だけ変更できます</span>'}</div></div>`).join('')}</div>
     <div class="row" style="margin-top:8px"><button class="sm" onclick="RANKS.forEach(r=>delete db.settings['c'+r[0]]);save();render()">色を初期の配色に戻す</button></div>
