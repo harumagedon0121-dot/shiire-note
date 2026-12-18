@@ -336,12 +336,22 @@ function navAsk(id){const s=store(id),d=$('#dlg');
 // アプリが入っていないと何も起きないので、画面が切り替わらなければ知らせる
 function navWatch(){const t=setTimeout(()=>{document.removeEventListener('visibilitychange',f);toast('Yahoo!カーナビが開かないときは、アプリが入っているか確かめてください。設定でほかのナビアプリに変えられます')},5000);
   const f=()=>{if(document.hidden){clearTimeout(t);document.removeEventListener('visibilitychange',f)}};document.addEventListener('visibilitychange',f)}
-// これから行く店を、続けてYahoo!カーナビに渡す。一度に渡せるのは4か所(経由地3+目的地)まで。位置が目安の店の手前で止める
-function navNext(l){if(!['y','ask'].includes(navApp()))return'';const P=[];let stop='';
-  for(const s of l){if(P.length&&sameSpot(P[P.length-1],s))continue;if(!navOk(s)){stop=s.name;break}if(P.length===4)break;P.push(s)}
-  if(P.length<2)return'';
-  return navTag('yjcarnavi://navi/select?point=current'+P.map(s=>`&point=${c7(s.lat)},${c7(s.lng)},${encodeURIComponent(s.name)}`).join(''),'y','',`次の${P.length}か所をYahoo!カーナビで開く`)
-    +(stop&&P.length<4?`<div class="sub">「${esc(stop)}」は位置が目安か未設定なので、その手前までです。</div>`:'')}
+/* ルート画面の「Yahoo!カーナビで回る」: これから行く店を、4か所ずつ(経由地3+目的地。Yahoo!カーナビの上限)に分けて渡す。
+   同じ場所の店は1か所と数える。位置が目安・未設定の店は緯度経度で渡せないので、そこで区切ってGoogleマップで開く */
+function navPlan(l,g){
+  const gRow=g?`<div class="row" style="margin:8px 0 12px">${g}</div>`:'';
+  if(!['y','ask'].includes(navApp()))return gRow;
+  const P=[];l.forEach(s=>{const q=P[P.length-1];if(q&&sameSpot(q.s,s)){q.n++;if(!navOk(q.s)&&navOk(s))q.s=s}else P.push({s,n:1})});
+  const nm=q=>esc(q.s.name)+(q.n>1?` <span class="sub">ほか${q.n-1}店</span>`:''),It=[];let cur=null;
+  P.forEach(q=>{if(!navOk(q.s)){cur=null;It.push({q});return}if(!cur||cur.c.length===4)It.push(cur={c:[]});cur.c.push(q)});
+  if(!It.length||(It.length===1&&It[0].c&&It[0].c.length<2))return gRow; // 1か所だけなら、店の「ナビ」で足りる
+  let k=0;const H=It.map((x,i)=>{
+    if(x.q)return`<div style="margin-top:12px"><div style="display:grid">${navTag(navUrl(x.q.s),'g',i?'':'primary','Googleマップで案内する')}</div><div style="margin-top:4px">${nm(x.q)}</div><div class="sub">位置が目安か未設定のため、Yahoo!カーナビには渡せません。店名で探します。</div></div>`;
+    const u='yjcarnavi://navi/select?point=current'+x.c.map(q=>`&point=${c7(q.s.lat)},${c7(q.s.lng)},${encodeURIComponent(q.s.name)}`).join(''),n0=k+1;k+=x.c.length;
+    return`<div style="margin-top:12px"><div style="display:grid">${navTag(u,'y',i?'':'primary',`${i?'その次の':'次の'}${x.c.length}か所を案内する`)}</div>
+      <ol start="${n0}" style="margin:6px 0 0;padding-left:26px;line-height:1.6">${x.c.map(q=>`<li>${nm(q)}</li>`).join('')}</ol>${i?'<div class="sub">前の分を回り終えてから押します(今いる場所から案内します)。</div>':''}</div>`});
+  const rest=H.slice(1).join('')+(g?`<div class="row" style="margin-top:12px">${g}</div>`:'');
+  return`<div class="card" style="margin:8px 0 12px"><b>Yahoo!カーナビで回る</b><span class="sub"> あと${P.length}か所</span>${H[0]}${rest?fold('ynav',H.length>1?`その先を見る(あと${H.length-1}回分)`:'Googleマップで全体を開く',rest):''}</div>`}
 // 折りたたみ。開け閉めの状態は、画面を描き直しても保つ
 const foldS={};
 const fold=(k,title,html,open)=>`<details class="fold" ${(foldS[k]??open)?'open':''} ontoggle="foldS['${k}']=this.open"><summary><b>${title}</b></summary>${html}</details>`;
@@ -806,12 +816,13 @@ function vRoutes(){
   const t=today(),urls=mapUrls(r),sk=skIds(r),skipped=id=>sk.includes(id),A=ids.map(id=>({id,s:store(id),st:storeStats(id)})),done=x=>x.st.last===t,todo=A.filter(x=>!done(x)&&!skipped(x.id));
   const next=todo.find(x=>x.id===rtNow)||A.find(x=>x.id===rtCur&&done(x))||todo[0],here=!!next&&done(next);rtCur=next?next.id:'';
   const td=db.items.filter(i=>i.date===t&&ids.includes(i.storeId));
+  const RL=[...(next&&!here?[next]:[]),...todo.filter(x=>x!==next)].map(x=>x.s); // これから行く店
   const gh={},gi={};rGroups(r).forEach(g=>{const l=g.ids.filter(store);if(l.length>1){gh[l[0]]=`<div class="sub" style="margin:14px 0 6px;font-weight:600">同じ場所の${l.length}店</div>`;l.forEach(i=>gi[i]=' style="margin-left:12px"')}});
   const info=({s,st})=>{const n=(s.notes||[])[0];return`<div>${tagsHtml(s)}${s.saleDays?`<span class="tag warn">セール: ${esc(s.saleDays)}</span>`:''}</div>${s.caution?`<div class="warnb">⚠ ${esc(s.caution)}</div>`:''}${n?`<div class="note"><span class="sub">${esc(n.date)}${nby(n)}</span><br>${esc(n.text)}</div>`:''}`};
   return`<div class="row sp"><button onclick="view.routeId=null;render()">← ルート一覧</button>${menu(`<button onclick="view.rEdit=true;render()">店の追加・並べ替え</button><button onclick="editRoute('${r.id}')">名前・出発地を編集</button><button onclick="rMap('${r.id}',1)">地図で見る</button>`)}</div>
   <div class="row sp" style="margin:12px 0 4px"><h2 style="margin:0">${esc(r.name)} ${whoT(r)}</h2><b>${A.filter(done).length} / ${A.length}店</b></div>
   <div class="sub">出発: ${esc(rtStart(r))}${r.memo?'・'+esc(rtMemo(r)):''}</div>
-  <div class="row" style="margin:8px 0 12px">${urls.map(u=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u.url)}">全体をGoogleマップで開く${urls.length>1?`(${u.from===u.to?'':u.from+'〜'}${u.to}か所目)`:''}</a>`).join('')}${navNext([...(next&&!here?[next]:[]),...todo.filter(x=>x!==next)].map(x=>x.s))}</div>
+  ${(G=>navApp()==='y'?navPlan(RL,G):`<div class="row" style="margin:8px 0 12px">${G}</div>`+navPlan(RL,''))(urls.map(u=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u.url)}">全体をGoogleマップで開く${urls.length>1?`(${u.from===u.to?'':u.from+'〜'}${u.to}か所目)`:''}</a>`).join(''))}
   ${next?'':`<div class="card hero"><div class="big">今日のルートは終わりです</div><div>仕入れ ${td.reduce((a,i)=>a+(+i.qty||1),0)}点・${yen(td.reduce((a,i)=>a+calc(i).invest,0))}</div></div>`}
   ${A.map((x,i)=>{const{id,s,st}=x;
     if(next&&id===next.id)return`${gh[id]||''}<div class="card hero"${gi[id]||''}><div class="row sp"><span class="sub">${here?'今いる店':'次の店'}(${i+1}番目)</span>${rkB(st)}</div><div class="big">${RATE[s.rating]||''} ${esc(s.name)}</div>
@@ -1626,7 +1637,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-17 A';
+const VER='2026-12-18 A';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
