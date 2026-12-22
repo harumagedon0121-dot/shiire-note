@@ -917,7 +917,7 @@ const SHOPJ={hardware:'工具',doityourself:'工具',tools:'工具',trade:'工�
 let BASE=[],baseGrid=new Set(),candLayer=null,BRANDS=[],pendM=null;
 const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
 const CHRX=new RegExp(CHAINS,'i');
-fetch('chains.tsv?v=7').then(r=>r.ok?r.text():'').then(t=>{
+fetch('chains.tsv?v=8').then(r=>r.ok?r.text():'').then(t=>{
   BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return boFix({id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',old:a[10]||'',rough:a[11]==='1',src:'ov',off:a[0].startsWith('of')})}).filter(c=>!EXCL.test(c.name+' '+c.brand));
   RGH=new Map(BASE.filter(c=>c.rough).map(c=>[c.id,c]));BADR=new Map(BASE.filter(c=>c.addr).map(c=>[c.id,c.addr]));
   const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
@@ -1637,7 +1637,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-18 A';
+const VER='2026-12-22 A';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
