@@ -112,6 +112,21 @@ tr.click{cursor:pointer}
 .good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);width:min(520px,94vw);max-height:calc(100vh - 24px);padding:16px}
 dialog h2{margin-top:0}
+/* 入力画面: スマホでは全画面。上の帯(閉じる・題・保存)は送っても残るので、キーボードが出ていても保存できる */
+dialog{overscroll-behavior:contain}
+html:has(dialog[open]){overflow:hidden}
+dialog:has(.fh){padding:0}
+dialog:has(.fh) form{padding:0 16px 16px}
+.fh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px 6px;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.fh h2{flex:1;min-width:0;margin:0;font-size:17px;line-height:1.3}
+.fh button{flex:none}.fh .x{width:44px;padding:0;font-size:20px;border:0}
+.ff{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:18px}
+.alt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 2px}.alt button{font-size:14px;padding:6px 8px}
+@media(max-width:600px){dialog:has(.fh){width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
+  .fh{padding-top:max(8px,env(safe-area-inset-top))}dialog:has(.fh) form{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
+/* iPhoneの日付欄は、そのままだと幅が広がり文字が中央に寄って、隣の欄と大きさがずれる */
+input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;height:44px;text-align:left;display:block}
+input::-webkit-date-and-time-value{text-align:left}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 .note{border-left:3px solid var(--line);padding:2px 10px;margin:6px 0}
 .empty{color:var(--sub);text-align:center;padding:22px 8px}
@@ -218,27 +233,32 @@ const RANKS=[['S','#f5b800','#8a6100',20000],['A','#e11d48','#be123c',10000],['B
 const rankTh=()=>RANKS.slice(0,5).map(r=>+db.settings['r'+r[0]]||r[3]);
 
 /* ---------- 汎用フォーム ---------- */
-function form(title,fields,val,onSave,onDel,head){
+function form(title,fields,val,onSave,onDel,head,opt={}){
   const d=$('#dlg'),more=fields.filter(f=>f.more);
   const inp=f=>{
     const v=f.cur??val[f.name]??f.def??'',a=`name="${f.name}" ${f.req?'required':''} ${f.ph?`placeholder="${esc(f.ph)}"`:''}`;
     if(f.type==='textarea')return`<textarea ${a}>${esc(v)}</textarea>`;
-    if(f.type==='checks')return`<div class="row" style="gap:4px 12px;max-height:150px;overflow:auto">${f.opts.map(([k,l])=>`<label style="margin:0;display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" style="width:auto" name="${f.name}" value="${esc(k)}" ${(Array.isArray(v)?v:[]).includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div>`;
+    if(f.type==='checks')return`<div class="row" style="gap:4px 12px;max-height:min(40vh,320px);overflow:auto">${f.opts.map(([k,l])=>`<label style="margin:0;display:flex;gap:4px;align-items:center;font-weight:400"><input type="checkbox" style="width:auto" name="${f.name}" value="${esc(k)}" ${(Array.isArray(v)?v:[]).includes(k)?'checked':''}>${esc(l)}</label>`).join('')}</div>`;
     if(f.type==='select')return`<select ${a}>${f.opts.map(([k,l])=>`<option value="${esc(k)}" ${k==v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
-    return`<input type="${f.type||'text'}" ${f.type==='number'?'step="any" inputmode="decimal"':''} ${a} value="${esc(v)}">`;
+    return`<input type="${f.type||'text'}" ${f.type==='number'?`step="any" inputmode="${f.dec?'decimal':'numeric'}"`:''} ${f.type==='text'||!f.type?'enterkeyhint="next"':''} ${a} value="${esc(v)}">`;
   };
   const cell=f=>`<div style="${f.wide?'grid-column:1/-1':''}"><label>${esc(f.label)}${f.req?' *':''}</label>${inp(f)}${f.after||''}</div>`;
-  d.innerHTML=`<form><h2>${esc(title)}</h2>${head||''}<div class="grid2">${fields.filter(f=>!f.more).map(cell).join('')}</div>${more.length?`<details class="fold" style="margin-top:8px"><summary><span style="white-space:nowrap">くわしく入力</span><span class="sub">${esc(more.slice(0,4).map(f=>f.label.replace(/[(（].*/,'')).join('・'))}など</span></summary><div class="grid2">${more.map(cell).join('')}</div></details>`:''}
-  <div class="row sp" style="margin-top:14px"><div>${onDel?'<button type="button" class="danger" id="fd">削除</button>':''}</div><div class="row"><button type="button" id="fc">キャンセル</button><button class="primary">保存</button></div></div></form>`;
-  d.querySelector('#fc').onclick=()=>d.close();
+  // 半分幅の欄が1つだけ余るときは、横いっぱいにして穴をあけない
+  const lay=l=>{let h=0;return l.map((f,i)=>{if(f.wide){h=0;return f}if(h){h=0;return f}const n=l[i+1];if(!n||n.wide)return{...f,wide:1};h=1;return f})};
+  const sv=opt.save||'保存';
+  d.innerHTML=`<form><div class="fh"><button type="button" class="x fcx" aria-label="キャンセル">✕</button><h2>${esc(title)}</h2><button class="primary">${sv}</button></div>${head||''}<div class="grid2">${lay(fields.filter(f=>!f.more)).map(cell).join('')}</div>${more.length?`<details class="fold" style="margin-top:8px"><summary><span style="white-space:nowrap">くわしく入力</span><span class="sub">${esc(more.slice(0,4).map(f=>f.label.replace(/[(（].*/,'')).join('・'))}など</span></summary><div class="grid2">${lay(more).map(cell).join('')}</div></details>`:''}
+  ${opt.again?`<button class="primary" data-again="1" style="width:100%;margin-top:18px">${opt.again}</button>`:''}
+  <div class="ff" ${opt.again?'style="margin-top:8px"':''}><button type="button" class="fcx" id="fc">キャンセル</button><button class="${opt.again?'':'primary'}">${sv}${opt.again?'して閉じる':''}</button></div>
+  ${onDel?'<div style="margin-top:22px;padding-top:12px;border-top:1px solid var(--line)"><button type="button" class="danger sm" id="fd">削除する</button></div>':''}</form>`;
+  d.querySelectorAll('.fcx').forEach(x=>x.onclick=()=>d.close());
   d.querySelector('form').addEventListener('invalid',()=>{const m=d.querySelector('.fold');if(m)m.open=true},true); // たたんだ中に未入力があれば開いて見せる
   if(onDel)d.querySelector('#fd').onclick=()=>{snap();onDel();save();d.close();render();toast('削除しました',1)};
   d.querySelector('form').onsubmit=e=>{
     e.preventDefault();const o={};
     fields.forEach(f=>{if(f.type==='checks'){o[f.name]=[...e.target.querySelectorAll(`input[name="${f.name}"]:checked`)].map(x=>x.value);return}const v=e.target.elements[f.name].value.trim();o[f.name]=f.type==='number'?(v===''?'':+v):v});
-    onSave(o);save();d.close();render();
+    onSave(o);save();d.close();render();if(e.submitter&&e.submitter.dataset.again&&opt.onAgain)opt.onAgain(o);
   };
-  d.showModal();
+  d.showModal();d.scrollTop=0;
 }
 
 /* ---------- 店舗 ---------- */
@@ -476,7 +496,7 @@ function vStore(s){
 function editItem(id,sid,add){
   if(!db.stores.length){toast('先に店舗を登録してください');return}
   const it=id?db.items.find(i=>i.id===id):{storeId:sid||(store(db.settings.lastStore)?db.settings.lastStore:'')},c=id&&calc(it),more=id?0:1;
-  form(id?'仕入れを編集':add?'記録する':'仕入れを記録',[
+  form(id?'仕入れを編集':'仕入れを記録',[
     {name:'storeId',label:'店舗',type:'select',req:1,wide:1,opts:db.stores.map(s=>[s.id,s.name]),after:id||sid||!db.stores.some(hasPos)?'':'<div class="row" style="margin-top:6px"><button type="button" class="sm" onclick="nearStore(1)">📍 今いる店を選ぶ</button><span class="sub" id="nearS" style="flex:1"></span></div>'},
     {name:'name',label:'商品名',req:1,wide:1},
     {name:'cost',label:'仕入れ値(1点)',type:'number',req:1},
@@ -486,17 +506,19 @@ function editItem(id,sid,add){
     {name:'date',label:'仕入れ日',type:'date',def:today(),req:1,more:1},
     {name:'qty',label:'数量',type:'number',def:1,more:1},
     {name:'ship',label:'送料(1点)',type:'number',ph:'既定 '+db.settings.ship,more:1},
-    {name:'fee',label:'手数料%',type:'number',ph:'既定 '+db.settings.fee,more:1},
-    {name:'category',label:'カテゴリ',ph:'ゲーム / 家電…',more:1},
+    {name:'fee',label:'手数料%',type:'number',dec:1,ph:'既定 '+db.settings.fee,more:1},
+    {name:'category',label:'カテゴリ',ph:'ゲーム / 家電…',wide:1,more:1},
     {name:'cond',label:'状態',type:'select',def:'中古',opts:[['新品','新品'],['中古','中古'],['ジャンク','ジャンク']],more:1},
     {name:'jan',label:'JAN・型番',more:1},
     ...whoF(it).map(f=>({...f,more:1})),
     {name:'memo',label:'メモ(なぜ買ったか)',type:'textarea',wide:1,more:1}
   ].sort((a,b)=>(a.more||0)-(b.more||0)||(!id&&a.more?(/^sold/.test(a.name)?1:0)-(/^sold/.test(b.name)?1:0):0)),it,o=>{db.settings.lastStore=o.storeId;if(o.sold!==''&&!o.soldDate)o.soldDate=today();if(id)Object.assign(it,o);else db.items.push({id:uid(),...o})},
   id?()=>{db.items=db.items.filter(i=>i.id!==id)}:null,
-  add?addHead(sid)+'<h2 style="margin:14px 0 0">1点ずつ入力</h2>':id&&(c.sold||+it.expected)?`<div class="sub">${c.sold?'利益':'見込み利益'} <b class="${cls(c.profit)}">${yen(c.profit)}</b> ・ ROI <b class="${cls(c.profit)}">${pct(c.roi)}</b></div>`:'');
+  add?addAlt(sid):id&&(c.sold||+it.expected)?`<div class="sub">${c.sold?'利益':'見込み利益'} <b class="${cls(c.profit)}">${yen(c.profit)}</b> ・ ROI <b class="${cls(c.profit)}">${pct(c.roi)}</b></div>`:'',
+  id?{}:{again:'保存して次の商品へ',onAgain:o=>{editItem(null,o.storeId);toast('記録しました。続けて入力できます')}});
   if(!id&&!sid&&navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(p=>{if(p.state==='granted')nearStore()}).catch(()=>{}); // 位置情報を許可済みのときだけ自動で選ぶ
 }
+const addAlt=sid=>`<div class="alt"><button type="button" onclick="$('#dlg').close();$('#cfile').click()">CSVでまとめて取り込む</button><button type="button" onclick="$('#dlg').close();${sid?`addVisit('${sid}')`:'pickVisit()'}">訪問だけ記録する</button></div>`;
 const addHead=sid=>`<button type="button" class="pick" onclick="$('#dlg').close();$('#cfile').click()"><span><b>せどりストのCSVを取り込む</b><span class="sub">まとめて記録します</span></span></button>
   ${db.stores.length?`<button type="button" class="pick" onclick="$('#dlg').close();${sid?`addVisit('${sid}')`:'pickVisit()'}"><span><b>訪問だけ記録する</b><span class="sub">何も買わなかった日も残せます</span></span></button>`:''}`;
 /* 真ん中の「+」 */
@@ -508,8 +530,8 @@ function openAdd(){
 }
 function pickVisit(){
   form('どの店に行きましたか?',[{name:'storeId',label:'店舗',type:'select',req:1,wide:1,opts:db.stores.map(s=>[s.id,s.name]),after:db.stores.some(hasPos)?'<div class="row" style="margin-top:6px"><button type="button" class="sm" onclick="nearStore(1)">📍 今いる店を選ぶ</button><span class="sub" id="nearS" style="flex:1"></span></div>':''}],
-    {storeId:store(db.settings.lastStore)?db.settings.lastStore:''},o=>{setTimeout(()=>addVisit(o.storeId),0)});
-  $('#dlg button.primary').textContent='次へ';
+    {storeId:store(db.settings.lastStore)?db.settings.lastStore:''},o=>{setTimeout(()=>addVisit(o.storeId),0)},null,'',{save:'次へ'});
+
 }
 // 入力画面の店を、現在地に一番近い登録済みの店にする(500m以内)。自分で選び直した後は変えない
 function nearStore(tap){
@@ -1637,7 +1659,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-22 A';
+const VER='2026-12-23 A';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
