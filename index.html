@@ -666,11 +666,17 @@ function ciDate(v){const s=String(v||'').normalize('NFKC');let m=s.match(/(\d{4}
 const ciShop=v=>pnm(String(v||'').split(/[\/／|｜\r\n]/)[0].trim()).replace(/\(\d{4}年\d+月\d+日オープン予定\)$/,'');
 // 店舗の列が「店舗設定なし」「未設定」などのときは、店名が入っていないものとして扱う
 const ciNoShop=v=>!v||/^(店舗?|仕入先?)?(設定|指定|登録|選択)?(なし|無し|未設定|未登録|未選択|不明)$|^[-ー―－]+$/.test(v.replace(/\s/g,''));
+// 店名の決め方: 店舗の列が系列名だけ(せどりストの「仕入店舗」)なら、メモの店名を使う。メモに系列名がなければ系列名を前に足す。店舗の列に支店まで入っていれば、その列を使う
+function ciKey(shop,memo){
+  const sh=ciNoShop(shop)?'':shop.trim(),me=ciShop(memo);if(!sh)return me;
+  const a=chainOf(nz(sh));if(!(a.ch&&a.rest.replace(/店舗?$/,'').length<2))return sh;
+  return!me?sh:chainOf(nz(me)).ch?me:sh+' '+me;
+}
 function ciItems(){ // CSVの行 → 仕入れ1件ずつ(店はまだ未定)
   const m=ci.map,g=(r,k)=>m[k]>=0?(r[m[k]]||'').trim():'';
   const have=new Set(db.items.map(i=>[i.date,i.name,+i.cost].join('|')));
   return ci.rows.map(r=>{const cd=g(r,'cond'),it={date:ciDate(g(r,'date'))||ci.date,name:g(r,'name'),category:g(r,'category'),jan:g(r,'jan'),cost:ciNum(g(r,'cost')),qty:ciNum(g(r,'qty'))||1,expected:ciNum(g(r,'expected')),
-      cond:/ジャンク/.test(cd)?'ジャンク':/新品|new/i.test(cd)?'新品':'中古',memo:g(r,'memo'),key:(ciNoShop(g(r,'shop'))?'':g(r,'shop'))||ciShop(m.memo>=0?r[m.memo]:'')};
+      cond:/ジャンク/.test(cd)?'ジャンク':/新品|new/i.test(cd)?'新品':'中古',memo:g(r,'memo'),key:ciKey(g(r,'shop'),m.memo>=0?r[m.memo]:'')};
     it.dup=have.has([it.date,it.name,+it.cost].join('|'));return it}).filter(i=>i.name&&i.cost!=='');
 }
 function ciRank(key){ // メモの文字列に近い店を、登録済み・未登録それぞれ近い順に
@@ -1672,7 +1678,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-25 A';
+const VER='2026-12-25 B';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
