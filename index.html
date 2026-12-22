@@ -610,7 +610,7 @@ function dl(name,text,type){const a=document.createElement('a');a.href=URL.creat
 
 /* ---------- せどりスト等のCSV取り込み(メモ欄の店名から店舗をあいまいに特定) ---------- */
 const CSVF=[['name','商品名',/商品名|タイトル|品名|title|name/i],['cost','仕入れ値',/仕入|原価|cost|purchase/i],['shop','仕入先・店舗の列',/仕入先|仕入れ先|店舗|店名|shop|store/i],['memo','メモ(店名を書いた列)',/メモ|備考|memo|note|comment/i],
-  ['date','仕入れ日',/日付|仕入日|仕入れ日|登録日|日時|date/i],['qty','数量',/数量|個数|qty|quantity/i],['expected','想定売値',/出品価格|販売価格|売価|想定|予定|価格|price/i],['jan','JAN・ASIN',/jan|ean|asin|isbn/i],['cond','状態',/コンディション(?!説明)|状態|condition/i],['category','カテゴリ',/カテゴリ|category/i]];
+  ['date','仕入れ日',/日付|仕入日|仕入れ日|登録日|日時|date/i],['qty','数量',/数量|個数|qty|quantity/i],['expected','想定売値',/出品価格|販売価格|売価|想定|予定|価格|price/i,/出品予定|出品価格|販売予定|想定/],['jan','JAN・ASIN',/jan|ean|asin|isbn/i],['cond','状態',/コンディション(?!説明)|状態|condition/i,/出品コンディション/],['category','カテゴリ',/カテゴリ|category/i]];
 const CHN=['ブックオフスーパーバザー','ブックオフプラス','ブックオフ','ハードオフ','オフハウス','ホビーオフ','モードオフ','ガレージオフ','ツールオフ','セカンドストリート','トレジャーファクトリー','ワンダーレックス','古本市場','買取王国','良品買館','ワットマン','リサイクルマート','キングファミリー','創庫生活館','アクトツール','ピックアップ','ゲオ','bstyle'];
 // 表記ゆれをそろえる: 全角半角・ひらがな/カタカナ・英字表記・よくある略称
 function nz(s){
@@ -652,7 +652,7 @@ function csvIn(file){
     if(t.slice(0,60).includes('"app":"shiire-share"')){shText(t);return} // 共有ファイルを置いた場合
     const rows=parseCsv(t.replace(/^﻿/,''));if(!rows.length){toast('中身が空のファイルです');return}
     const h=rows[0].map(x=>x.trim()),map={},used=new Set();
-    CSVF.forEach(([k,,rx])=>{const i=h.findIndex((x,j)=>!used.has(j)&&rx.test(x)&&!(k==='cost'&&/日|先|店/.test(x)));map[k]=i;if(i>=0)used.add(i)});
+    CSVF.forEach(([k,,rx,pf])=>{const fi=r=>h.findIndex((x,j)=>!used.has(j)&&r.test(x)&&!(k==='cost'&&/日|先|店/.test(x))&&!(k==='shop'&&/コード|code|id$/i.test(x)));let i=pf?fi(pf):-1;if(i<0)i=fi(rx);map[k]=i;if(i>=0)used.add(i)}); // せどりストのように似た列が並ぶ表は、出品側の列を先に探す
     const hasHead=map.name>=0||map.cost>=0||map.memo>=0;
     ci={file:file.name,head:hasHead?h:rows[0].map((_,i)=>'列'+(i+1)),rows:hasHead?rows.slice(1):rows,map,date:today(),choice:{},dup:false};
     if(!hasHead)CSVF.forEach(([k])=>map[k]=-1);
@@ -663,12 +663,14 @@ const ciNum=v=>{const n=parseFloat(String(v??'').replace(/[^\d.\-]/g,''));return
 function ciDate(v){const s=String(v||'').normalize('NFKC');let m=s.match(/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/)||s.match(/^(\d{4})(\d{2})(\d{2})/);
   return m?`${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`:''}
 // メモのうち店名にあたる部分: 区切り( / | 改行 )があれば、その前だけ。なければ全文
-const ciShop=v=>String(v||'').split(/[\/／|｜\r\n]/)[0].trim();
+const ciShop=v=>pnm(String(v||'').split(/[\/／|｜\r\n]/)[0].trim()).replace(/\(\d{4}年\d+月\d+日オープン予定\)$/,'');
+// 店舗の列が「店舗設定なし」「未設定」などのときは、店名が入っていないものとして扱う
+const ciNoShop=v=>!v||/^(店舗?|仕入先?)?(設定|指定|登録|選択)?(なし|無し|未設定|未登録|未選択|不明)$|^[-ー―－]+$/.test(v.replace(/\s/g,''));
 function ciItems(){ // CSVの行 → 仕入れ1件ずつ(店はまだ未定)
   const m=ci.map,g=(r,k)=>m[k]>=0?(r[m[k]]||'').trim():'';
   const have=new Set(db.items.map(i=>[i.date,i.name,+i.cost].join('|')));
   return ci.rows.map(r=>{const cd=g(r,'cond'),it={date:ciDate(g(r,'date'))||ci.date,name:g(r,'name'),category:g(r,'category'),jan:g(r,'jan'),cost:ciNum(g(r,'cost')),qty:ciNum(g(r,'qty'))||1,expected:ciNum(g(r,'expected')),
-      cond:/ジャンク/.test(cd)?'ジャンク':/新品|new/i.test(cd)?'新品':'中古',memo:g(r,'memo'),key:g(r,'shop')||ciShop(m.memo>=0?r[m.memo]:'')};
+      cond:/ジャンク/.test(cd)?'ジャンク':/新品|new/i.test(cd)?'新品':'中古',memo:g(r,'memo'),key:(ciNoShop(g(r,'shop'))?'':g(r,'shop'))||ciShop(m.memo>=0?r[m.memo]:'')};
     it.dup=have.has([it.date,it.name,+it.cost].join('|'));return it}).filter(i=>i.name&&i.cost!=='');
 }
 function ciRank(key){ // メモの文字列に近い店を、登録済み・未登録それぞれ近い順に
@@ -687,14 +689,14 @@ function ciDraw(){
     const r=ciRank(key),top=[...r.reg.map(x=>({v:x.s.id,sc:x.sc})),...r.un.map(x=>({v:'c:'+x.c.id,sc:x.sc}))].sort((a,b)=>b.sc-a.sc);
     let v=ci.choice[key],st='';
     if(v===undefined){
-      if(al[r.n]&&store(al[r.n])){v=al[r.n];st='<span class="tag" style="background:#166534;color:#fff">前回と同じ</span>'}
-      else if(top[0]&&top[0].sc>=.5){v=top[0].v;const amb=top[1]&&top[0].sc-top[1].sc<.06;st=top[0].sc>=.8&&!amb?'<span class="tag" style="background:#166534;color:#fff">一致</span>':'<span class="tag" style="background:#b45309;color:#fff">要確認</span>'}
-      else{v='';st='<span class="tag" style="background:#b91c1c;color:#fff">店が分かりません</span>'}
+      if(al[r.n]&&store(al[r.n])){v=al[r.n];st='<span class="tag" style="flex:none;white-space:nowrap;background:#166534;color:#fff">前回と同じ</span>'}
+      else if(top[0]&&top[0].sc>=.5){v=top[0].v;const amb=top[1]&&top[0].sc-top[1].sc<.06;st=top[0].sc>=.8&&!amb?'<span class="tag" style="flex:none;white-space:nowrap;background:#166534;color:#fff">一致</span>':'<span class="tag" style="flex:none;white-space:nowrap;background:#b45309;color:#fff">要確認</span>'}
+      else{v='';st='<span class="tag" style="flex:none;white-space:nowrap;background:#b91c1c;color:#fff">店が分かりません</span>'}
       ci.choice[key]=v;
-    }else if(!v)st='<span class="tag" style="background:#b91c1c;color:#fff">取り込まない</span>';
+    }else if(!v)st='<span class="tag" style="flex:none;white-space:nowrap;background:#b91c1c;color:#fff">取り込まない</span>';
     const sum=list.reduce((a,i)=>a+i.cost*i.qty,0);
     return`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row sp" style="flex-wrap:nowrap"><b style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${key?esc(key):'(メモが空)'}</b>${st}</div>
-      <div class="sub">${list.length}点・仕入 ${yen(sum)}: ${esc(list.slice(0,3).map(i=>i.name).join(' / '))}${list.length>3?' …':''}</div>
+      <div class="sub">${list.length}点・仕入 ${yen(sum)}: ${esc(list.slice(0,3).map(i=>i.name.length>22?i.name.slice(0,22)+'…':i.name).join(' / '))}${list.length>3?' …':''}</div>
       <select data-g="${gi}" style="width:100%;margin-top:4px"><option value="">取り込まない(店を選ぶとこの${list.length}点を取り込みます)</option>
       ${r.un.length?`<optgroup label="未登録の店(選ぶと店舗も登録します)">${r.un.map(x=>`<option value="c:${x.c.id}"${v==='c:'+x.c.id?' selected':''}>${esc(x.c.name)}</option>`).join('')}</optgroup>`:''}
       <optgroup label="登録済みの店(メモに近い順)">${r.reg.map(x=>`<option value="${x.s.id}"${v===x.s.id?' selected':''}>${esc(x.s.name)}</option>`).join('')}</optgroup></select></div>`;
@@ -939,8 +941,15 @@ const SHOPJ={hardware:'工具',doityourself:'工具',tools:'工具',trade:'工�
 let BASE=[],baseGrid=new Set(),candLayer=null,BRANDS=[],pendM=null;
 const gk=(la,ln)=>Math.round(la*500)+','+Math.round(ln*500);
 const CHRX=new RegExp(CHAINS,'i');
+// 店名に混ざった宣伝文句(グランドオープン・リニューアルオープン・オープン準備中など)を取り除く。開店日がまだ先の店は「(◯月◯日オープン予定)」と残す
+function pnm(n){
+  const m=(n||'').match(/^(.*?)[_\s]*(?:(\d{4})年(\d{1,2})月(\d{1,2})日\s*[（(][^）)]*[)）]\s*)?(?:グランド|リニューアル|新規)?オープン(?:準備中)?[！!]*$/);
+  let o=m&&m[1].trim()?m[1].trim():(n||'');
+  if(m&&m[2]&&m[1].trim()){const dt=`${m[2]}-${m[3].padStart(2,'0')}-${m[4].padStart(2,'0')}`;if(dt>today())o+=`(${m[2]}年${+m[3]}月${+m[4]}日オープン予定)`}
+  return o.replace(/^.*[！!]リサイクルショップ(?=買取王国)/,'').trim()||n;
+}
 fetch('chains.tsv?v=8').then(r=>r.ok?r.text():'').then(t=>{
-  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return boFix({id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',old:a[10]||'',rough:a[11]==='1',src:'ov',off:a[0].startsWith('of')})}).filter(c=>!EXCL.test(c.name+' '+c.brand));
+  BASE=t.split('\n').filter(Boolean).map(l=>{const a=l.split('\t');return boFix({id:'ov/'+a[0],lat:+a[1],lng:+a[2],name:a[4]?pnm(a[3]):a[3],brand:a[4],kind:a[5],addr:a[6],phone:a[7],web:a[8],hours:a[9]||'',old:a[10]||'',rough:a[11]==='1',src:'ov',off:a[0].startsWith('of')})}).filter(c=>!EXCL.test(c.name+' '+c.brand));
   RGH=new Map(BASE.filter(c=>c.rough).map(c=>[c.id,c]));BADR=new Map(BASE.filter(c=>c.addr).map(c=>[c.id,c.addr]));
   const n={};BASE.forEach(c=>{baseGrid.add(gk(c.lat,c.lng));if(c.brand)n[c.brand]=(n[c.brand]||0)+1});
   BRANDS=Object.entries(n).sort((a,b)=>b[1]-a[1]);
@@ -963,7 +972,11 @@ boMigrate();
 let APPB=new Set(); // 全店がアパレル中心のチェーン。名指しで選んだときだけ表示する
 function posMigrate(){const by=new Map(BASE.filter(c=>c.old).map(c=>[c.id,c]));let n=0;
   db.stores.forEach(s=>{const c=by.get(s.osm);if(!c||!hasPos(s)||s.posOk)return;const[a,b]=c.old.split(',').map(Number);if(Math.abs(s.lat-a)<2e-6&&Math.abs(s.lng-b)<2e-6){s.lat=c.lat;s.lng=c.lng;n++}});
-  if(n){save();toast(`登録済みの${n}店の位置を正しい場所に直しました`)}}
+  if(n){save();toast(`登録済みの${n}店の位置を正しい場所に直しました`)}
+  // 宣伝文句つきの名前で登録済みの店は、きれいな店名に直す(自分で付けた名前は変えない)
+  const bn=new Map(BASE.map(c=>[c.id,c.name]));let k=0;
+  db.stores.forEach(s=>{const b=bn.get(s.osm);if(!b||s.name===b)return;const base=x=>pnm(x).replace(/\(\d{4}年\d+月\d+日オープン予定\)$/,'');if(pnm(s.name)!==s.name||/オープン予定\)$/.test(s.name)){if(base(s.name)===base(b)){s.name=b;k++}}});
+  if(k){save();toast(`登録済みの${k}店の店名から宣伝文句を取りました`)}}
 function allCands(){return BASE.concat((db.cands||[]).filter(c=>!baseGrid.has(gk(c.lat,c.lng))).map(boFix))}
 function candOk(c,hide,reg,pos,want){
   const chain=c.src==='ov'?!!c.brand:CHRX.test(c.name+' '+c.brand);
@@ -1659,7 +1672,7 @@ function shSet(){const ps=db.peers||[];
     ${ps.map((p,i)=>`<div class="row sp" style="margin-top:8px"><span>${esc(p.name)}さん <span class="sub">${esc(p.date)} 時点・成績 ${Object.keys(p.stores||{}).filter(k=>store(k)).length}店</span></span><button class="sm danger" onclick="peerDel(${i})">メモと成績を消す</button></div>`).join('')}</div>`}
 
 /* ---------- 設定 ---------- */
-const VER='2026-12-23 A';
+const VER='2026-12-25 A';
 function vSet(){
   const s=db.settings;
   return`<h2>基本の設定</h2><div class="card"><div class="grid2">
